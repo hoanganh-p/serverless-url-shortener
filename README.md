@@ -3,6 +3,7 @@
 
 ## Architecture
 
+```
 
 ### What it demonstrates
 
@@ -70,3 +71,31 @@ terraform apply -var="lambda_image_uri=<account>.dkr.ecr.ap-southeast-1.amazonaw
 - CloudFront dashboards and alarms use the built-in request, error-rate, and transfer metrics. Cache-hit rate and origin-latency metrics are omitted because AWS requires a separate, billable additional-metrics subscription to publish them.
 - SNS email alerts are disabled when `ALERT_EMAIL` is empty. CloudWatch dashboards and alarms still deploy.
 - The production configuration uses CloudFront `PriceClass_100` and currently deploys without a custom domain.
+
+## Cost Estimation (ap-southeast-1, monthly)
+
+Assumptions: 1M requests/month, 10GB CloudFront transfer, 512MB Lambda, 30s timeout, on-demand DynamoDB.
+
+| Service | Usage | Est. Monthly Cost |
+|---------|-------|-------------------|
+| **Lambda** | 1M requests × 300ms avg × 512MB | ~$0.45 |
+| **API Gateway HTTP API** | 1M requests | ~$1.00 |
+| **DynamoDB (Users + URLs)** | On-demand: 1M reads + 200K writes + 2 GSIs | ~$2.50 |
+| **CloudFront** | 10GB data out + 1M requests (PriceClass_100) | ~$1.15 |
+| **S3** | 100MB static assets + 1M GET requests | ~$0.03 |
+| **CloudWatch** | Logs (1GB ingest + 10GB storage) + 20 alarms + 1 dashboard | ~$2.50 |
+| **ECR** | 1 image (500MB) + 1GB transfer | ~$0.10 |
+| **Secrets Manager** | 1 secret | ~$0.40 |
+| **Route 53** | 1 hosted zone (if custom domain) | ~$0.50 |
+| **Total (no custom domain)** | | **~$8.13/month** |
+| **Total (with custom domain)** | | **~$8.63/month** |
+
+> **Notes:**
+> - Free Tier covers: 1M Lambda requests, 1M API Gateway requests, 25GB DynamoDB reads, 1TB CloudFront transfer (first 12 months)
+> - Actual cost at low traffic: **<$1/month** within Free Tier
+> - Cost scales linearly with traffic; on-demand DynamoDB avoids capacity planning
+> - X-Ray tracing adds ~$0.50/million traces (optional, enabled by default)
+
+## Architecture Decisions (ADR)
+
+See [docs/adr/](docs/adr/) for Architecture Decision Records documenting key choices.
