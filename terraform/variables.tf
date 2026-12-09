@@ -5,11 +5,11 @@ variable "aws_region" {
 }
 
 variable "environment" {
-  description = "Environment name (dev, staging, prod)"
+  description = "AWS deployment environment"
   type        = string
   validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "Environment must be dev, staging, or prod."
+    condition     = var.environment == "prod"
+    error_message = "The only AWS deployment environment is prod. Use Docker Compose for local development."
   }
 }
 
@@ -93,6 +93,12 @@ variable "enable_xray" {
   description = "Enable X-Ray tracing"
   type        = bool
   default     = true
+}
+
+variable "allowed_origins" {
+  description = "Allowed CORS origins"
+  type        = string
+  default     = "*"
 }
 
 # Common tags

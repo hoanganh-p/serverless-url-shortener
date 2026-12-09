@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
 using UrlShortener.Api.DTOs;
 using UrlShortener.Application.Services.Interfaces;
@@ -21,6 +22,7 @@ public class UrlController : ControllerBase
     }
 
     [HttpPost("create")]
+    [EnableRateLimiting("url-create")]
     [ProducesResponseType(typeof(CreateResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateShortUrl([FromBody] CreateRequest req)
@@ -40,12 +42,18 @@ public class UrlController : ControllerBase
     [HttpGet("{code}")]
     [ProducesResponseType(StatusCodes.Status302Found)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status410Gone)]
     public async Task<IActionResult> RedirectToOriginal(string code)
     {
         var data = await _urlService.GetAsync(code);
         if (data == null)
         {
             return NotFound();
+        }
+
+        if (!data.IsActive)
+        {
+            return StatusCode(StatusCodes.Status410Gone, new { message = "This short URL has been deactivated" });
         }
 
         await _urlService.IncrementClicksAsync(code);
@@ -169,6 +177,36 @@ public class UrlController : ControllerBase
         {
             _logger.LogError(ex, "Error deleting URL");
             return StatusCode(500, "Error deleting URL");
+        }
+    }
+
+    [HttpPost("{code}/deactivate")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeactivateUrl(string code)
+    {
+        var userId = GetUserId();
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Unauthorized("User not authenticated");
+        }
+
+        try
+        {
+            var deactivated = await _urlService.DeactivateAsync(code, userId);
+            if (!deactivated)
+            {
+                return NotFound("URL not found or you don't have access");
+            }
+
+            return Ok(new { message = "URL deactivated successfully" });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error deactivating URL");
+            return StatusCode(500, "Error deactivating URL");
         }
     }
 

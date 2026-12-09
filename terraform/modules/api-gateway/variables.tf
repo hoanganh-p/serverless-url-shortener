@@ -19,14 +19,9 @@ variable "tags" {
   default     = {}
 }
 
-variable "lambda_function_arn" {
+variable "lambda_alias_arn" {
   type        = string
-  description = "Lambda function ARN"
-}
-
-variable "lambda_function_name" {
-  type        = string
-  description = "Lambda function name"
+  description = "Qualified ARN for the live Lambda alias"
 }
 
 variable "domain_name" {
@@ -45,12 +40,6 @@ variable "hosted_zone_id" {
   type        = string
   description = "Route53 hosted zone ID"
   default     = ""
-}
-
-variable "enable_xray" {
-  type        = bool
-  description = "Enable X-Ray tracing"
-  default     = true
 }
 
 variable "allowed_origins" {

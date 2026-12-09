@@ -1,0 +1,196 @@
+name: Destroy - URL Shortener
+
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type DESTROY to plan teardown
+        required: true
+        type: string
+      delete_state_backend:
+        description: Delete the Terraform state bucket and lock table (prevents future deploys until recreated)
+        required: true
+        default: false
+        type: boolean
+
+env:
+  AWS_REGION: ap-southeast-1
+  ECR_REPOSITORY: url-shortener-api
+  TERRAFORM_VERSION: 1.9.0
+  TF_STATE_BUCKET: url-shortener-terraform-state
+  TF_LOCK_TABLE: terraform-locks
+
+permissions:
+  contents: read
+
+jobs:
+  validate-request:
+    name: Validate Destroy Request
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require explicit confirmation on main
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow from the main branch."
+            exit 1
+          fi
+          if [[ "$CONFIRMATION" != "DESTROY" ]]; then
+            echo "::error::Type DESTROY exactly to continue."
+            exit 1
+          fi
+
+  terraform-destroy-plan:
+    name: Terraform Destroy Plan
+    needs: validate-request
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: ./terraform/environments/prod
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsRole
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Initialize Terraform
+        run: terraform init -lockfile=readonly
+
+      - name: Create destroy plan
+        run: terraform plan -destroy -out=destroy.tfplan
+        env:
+          TF_VAR_aws_region: ${{ env.AWS_REGION }}
+
+      - name: Upload destroy plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: terraform-destroy-plan
+          path: terraform/environments/prod/destroy.tfplan
+          retention-days: 3
+          overwrite: true
+
+      - name: Post redacted destroy summary
+        run: |
+          echo "### Terraform Destroy Plan" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Review the resource addresses and planned actions below. The full plan is in the short-lived artifact.' >> "$GITHUB_STEP_SUMMARY"
+          terraform show -json destroy.tfplan | jq -r '.resource_changes[]? | [.address, (.change.actions | join(","))] | @tsv' >> "$GITHUB_STEP_SUMMARY"
+
+  terraform-destroy:
+    name: Destroy Production Resources
+    needs: terraform-destroy-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: ./terraform/environments/prod
+    environment: production
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsRole
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Initialize Terraform
+        run: terraform init -lockfile=readonly
+
+      - name: Download destroy plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: terraform-destroy-plan
+          path: terraform/environments/prod
+
+      - name: Apply destroy plan
+        run: terraform apply -auto-approve destroy.tfplan
+
+      - name: Delete images from the ECR repository
+        env:
+          ECR_REPOSITORY: ${{ env.ECR_REPOSITORY }}
+        run: |
+          image_ids="$(aws ecr list-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --output json | jq -c '[.imageIds[]?.imageDigest | select(. != null)] | unique | map({imageDigest: .})')"
+
+          while [[ "$(jq 'length' <<< "$image_ids")" -gt 0 ]]; do
+            batch="$(jq -c '.[0:100]' <<< "$image_ids")"
+            result="$(aws ecr batch-delete-image \
+              --repository-name "$ECR_REPOSITORY" \
+              --image-ids "$batch" \
+              --output json)"
+            failures="$(jq '(.failures // []) | length' <<< "$result")"
+            if [[ "$failures" -gt 0 ]]; then
+              jq -r '.failures[]' <<< "$result"
+              exit 1
+            fi
+            image_ids="$(jq -c '.[100:]' <<< "$image_ids")"
+          done
+
+      - name: Delete Terraform state backend
+        if: inputs.delete_state_backend
+        env:
+          TF_STATE_BUCKET: ${{ env.TF_STATE_BUCKET }}
+          TF_LOCK_TABLE: ${{ env.TF_LOCK_TABLE }}
+        run: |
+          object_versions="$(aws s3api list-object-versions \
+            --bucket "$TF_STATE_BUCKET" \
+            --output json | jq -c '[.Versions[]?, .DeleteMarkers[]?] | map({Key, VersionId})')"
+
+          while [[ "$(jq 'length' <<< "$object_versions")" -gt 0 ]]; do
+            batch="$(jq -c '.[0:1000]' <<< "$object_versions")"
+            delete_request="$(jq -cn --argjson objects "$batch" '{Objects: $objects}')"
+            result="$(aws s3api delete-objects \
+              --bucket "$TF_STATE_BUCKET" \
+              --delete "$delete_request" \
+              --output json)"
+            failures="$(jq '(.Errors // []) | length' <<< "$result")"
+            if [[ "$failures" -gt 0 ]]; then
+              jq -r '.Errors[]' <<< "$result"
+              exit 1
+            fi
+            object_versions="$(jq -c '.[1000:]' <<< "$object_versions")"
+          done
+
+          aws s3api delete-bucket --bucket "$TF_STATE_BUCKET"
+          aws dynamodb delete-table --table-name "$TF_LOCK_TABLE"
+
+      - name: Summarize teardown
+        run: |
+          echo "### Production stack destroyed" >> "$GITHUB_STEP_SUMMARY"
+          echo "ECR images were deleted; the ECR repository remains available for a future deployment." >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$DELETE_STATE_BACKEND" == "true" ]]; then
+            echo "The Terraform state bucket and lock table were deleted. Recreate them before deploying again." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The Terraform state backend was retained for future deployments." >> "$GITHUB_STEP_SUMMARY"
+          fi
+        env:
+          DELETE_STATE_BACKEND: ${{ inputs.delete_state_backend }}

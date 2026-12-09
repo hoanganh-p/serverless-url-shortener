@@ -11,4 +11,5 @@ public interface IUrlService
     Task<bool> DeleteAsync(string shortCode, string userId);
     Task<ShortUrl?> GetUserUrlAsync(string shortCode, string userId);
     Task<ShortUrl?> IncrementClicksAsync(string shortCode);
+    Task<bool> DeactivateAsync(string shortCode, string userId);
 }

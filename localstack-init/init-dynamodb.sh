@@ -29,21 +29,10 @@ export AWS_ENDPOINT_URL=http://localhost:4566
 aws dynamodb create-table \
   --endpoint-url=http://localhost:4566 \
   --table-name ${USERS_TABLE} \
-  --attribute-definitions \
-    AttributeName=PK,AttributeType=S \
-    AttributeName=SK,AttributeType=S \
-  --key-schema \
-    AttributeName=PK,KeyType=HASH \
-    AttributeName=SK,KeyType=RANGE \
+  --attribute-definitions AttributeName=UserId,AttributeType=S AttributeName=Username,AttributeType=S \
+  --key-schema AttributeName=UserId,KeyType=HASH \
+  --global-secondary-indexes '[{"IndexName":"UsernameIndex","KeySchema":[{"AttributeName":"Username","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}}]' \
   --billing-mode PAY_PER_REQUEST \
-  --global-secondary-indexes \
-    '[
-      {
-        "IndexName": "EmailIndex",
-        "KeySchema": [{"AttributeName": "SK", "KeyType": "HASH"}],
-        "Projection": {"ProjectionType": "ALL"}
-      }
-    ]' \
   --tags Key=Project,Value=${PROJECT_NAME} Key=Environment,Value=${ENVIRONMENT} \
   || echo "Users table already exists"
 
@@ -51,21 +40,10 @@ aws dynamodb create-table \
 aws dynamodb create-table \
   --endpoint-url=http://localhost:4566 \
   --table-name ${URLS_TABLE} \
-  --attribute-definitions \
-    AttributeName=PK,AttributeType=S \
-    AttributeName=SK,AttributeType=S \
-  --key-schema \
-    AttributeName=PK,KeyType=HASH \
-    AttributeName=SK,KeyType=RANGE \
+  --attribute-definitions AttributeName=ShortCode,AttributeType=S AttributeName=UserId,AttributeType=S \
+  --key-schema AttributeName=ShortCode,KeyType=HASH \
+  --global-secondary-indexes '[{"IndexName":"UserIdIndex","KeySchema":[{"AttributeName":"UserId","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}}]' \
   --billing-mode PAY_PER_REQUEST \
-  --global-secondary-indexes \
-    '[
-      {
-        "IndexName": "CodeIndex",
-        "KeySchema": [{"AttributeName": "SK", "KeyType": "HASH"}],
-        "Projection": {"ProjectionType": "ALL"}
-      }
-    ]' \
   --tags Key=Project,Value=${PROJECT_NAME} Key=Environment,Value=${ENVIRONMENT} \
   || echo "ShortUrls table already exists"
 

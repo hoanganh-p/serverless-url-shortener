@@ -37,3 +37,9 @@ variable "jwt_secret_value" {
   default     = ""
   sensitive   = true
 }
+
+variable "jwt_secret_arn" {
+  type        = string
+  description = "JWT secret ARN"
+  default     = ""
+}

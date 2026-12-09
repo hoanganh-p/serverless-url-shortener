@@ -7,7 +7,7 @@ This directory contains the Infrastructure as Code (Terraform) for deploying the
 ```
 ┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐
 │   CloudFront    │────▶│      S3          │     │  Route53 + ACM  │
-│   (CDN + WAF)   │     │  (Static Host)   │     │  (Custom Domain)│
+│   (CDN + OAC)   │     │  (Static Host)   │     │  (Optional DNS) │
 └─────────────────┘     └──────────────────┘     └─────────────────┘
                                                            │
                                                            ▼
@@ -28,17 +28,8 @@ This directory contains the Infrastructure as Code (Terraform) for deploying the
 
 1. **AWS Account** with appropriate permissions
 2. **Terraform** >= 1.6.0 installed
-3. **AWS CLI** configured
-4. **S3 Bucket** for Terraform state (create once):
-   ```bash
-   aws s3 mb s3://url-shortener-terraform-state --region ap-southeast-1
-   aws dynamodb create-table \
-     --table-name terraform-locks \
-     --attribute-definitions AttributeName=LockID,AttributeType=S \
-     --key-schema AttributeName=LockID,KeyType=HASH \
-     --billing-mode PAY_PER_REQUEST \
-     --region ap-southeast-1
-   ```
+3. **AWS CLI and `jq`** installed, with permissions to manage the state backend
+4. **Terraform state backend**: AWS CLI credentials with permissions to create/configure the dedicated S3 bucket and DynamoDB lock table. Run `./scripts/setup-terraform-backend.sh`; it asks you to confirm the active AWS account. For non-interactive use, set `EXPECTED_AWS_ACCOUNT_ID` to the intended 12-digit account ID.
 5. **ECR Repository** for Lambda container images:
    ```bash
    aws ecr create-repository --repository-name url-shortener-api --region ap-southeast-1
@@ -62,47 +53,68 @@ terraform/
 │   ├── s3-cloudfront/     # S3 + CloudFront for frontend
 │   └── monitoring/        # CloudWatch dashboards, alarms, X-Ray
 └── environments/
-    ├── dev/               # Development environment
-    ├── staging/           # Staging environment
-    └── prod/              # Production environment
+    └── prod/              # The only AWS deployment environment
 ```
 
 ## Quick Start
 
-### 1. Initialize Terraform Backend
+### Local development
 
 ```bash
-cd terraform/environments/dev
-terraform init
+docker compose up -d
 ```
 
-### 2. Plan Deployment
+Local/dev runs with Docker Compose and LocalStack. It does not create AWS resources.
+
+Run the same validation used by CI from the repository root:
 
 ```bash
+./scripts/validate.sh all
+```
+
+You can run one part only with `backend`, `frontend`, or `terraform`. After deploying, check the endpoints with:
+
+```bash
+API_BASE_URL="https://<api-id>.execute-api.ap-southeast-1.amazonaws.com" \
+FRONTEND_URL="https://<cloudfront-domain>" \
+./scripts/smoke-test.sh
+```
+
+To additionally create a short URL and verify its redirect, set `SMOKE_TEST_ORIGINAL_URL`. That optional check creates a database record which is not automatically deleted.
+
+### Deploy to AWS
+
+The CD workflow deploys only production after CI succeeds on `main`. Configure a required reviewer on the GitHub `production` environment if apply must wait for approval; declaring `environment: production` alone does not enforce approval.
+
+To deploy manually:
+
+```bash
+cd terraform/environments/prod
+terraform init
 terraform plan \
   -var="lambda_image_uri=<your-ecr-image-uri>"
-```
-
-### 3. Apply
-
-```bash
 terraform apply \
   -var="lambda_image_uri=<your-ecr-image-uri>"
 ```
 
+When upgrading a previously deployed table with anonymous URLs from the old schema, run the one-time cleanup before `terraform apply`:
+
+```bash
+URLS_TABLE=url-shortener-prod-urls \
+AWS_REGION=ap-southeast-1 \
+bash ../../scripts/migrate-empty-url-user-ids.sh
+```
+
 ## Environment Configuration
 
-Each environment has its own `main.tf` with environment-specific settings:
+The project has two supported environments:
 
-| Setting | Dev | Staging | Prod |
-|---------|-----|---------|------|
-| Lambda Memory | 512 MB | 1024 MB | 1024 MB |
-| DynamoDB Billing | PAY_PER_REQUEST | PAY_PER_REQUEST | PAY_PER_REQUEST |
-| CloudFront Price Class | PriceClass_100 | PriceClass_100 | PriceClass_All |
-| Point-in-Time Recovery | Disabled | Enabled | Enabled |
-| Log Retention | 7 days | 30 days | 30 days |
-| Custom Domain | No | Yes | Yes |
-| Deletion Protection | No | No | Yes |
+| Setting | Local/dev | Production |
+|---------|-----------|------------|
+| Runtime | Docker Compose + LocalStack | AWS Lambda, API Gateway, DynamoDB, S3, CloudFront |
+| AWS resources | None | Created by Terraform |
+| Approval | Not required | GitHub production environment |
+| Cleanup | `docker compose down -v` | `terraform destroy` |
 
 ## Required Variables
 
@@ -111,32 +123,37 @@ Set these in each environment's `main.tf` or via `-var` flags:
 | Variable | Description | Required |
 |----------|-------------|----------|
 | `lambda_image_uri` | ECR image URI for Lambda | Yes (CI/CD sets this) |
+| `aws_region` | Region for the application resources | No (`ap-southeast-1`) |
 | `domain_name` | Custom domain (e.g., `api.example.com`) | No |
 | `hosted_zone_id` | Route53 hosted zone ID | If using custom domain |
 | `certificate_arn` | ACM certificate ARN (us-east-1) | If using custom domain |
-| `alert_email` | Email for CloudWatch alarms | No |
+| `alert_email` | Email for CloudWatch alarms | No; set repository Actions variable `ALERT_EMAIL` in CD |
+
+When `alert_email` is set, Terraform creates subscriptions for application alarms in the application region and CloudFront alarms in `us-east-1`. Confirm both SNS subscription emails. Without an address, alarms and dashboards are still created, but they have no email action.
+
+Before the production plan is applied, CD removes legacy empty `UserId` attributes from the URLs table if `UserIdIndex` is not active. Earlier versions stored anonymous URLs with `UserId=""`; DynamoDB index keys cannot be empty, so the deployment job migrates those records to sparse-index entries while preserving their short codes and click data. The GitHub deployment role needs `dynamodb:DescribeTable`, `dynamodb:Scan`, and `dynamodb:UpdateItem` on the production URLs table for this one-time cleanup.
 
 ## GitHub Actions CI/CD
 
-The pipeline (`.github/workflows/ci-cd.yml`) handles:
+The workflows (`.github/workflows/ci.yml` and `.github/workflows/cd.yml`) handle:
 
 1. **Backend**: Test, build, publish
 2. **Frontend**: Lint, test, build
-3. **Docker**: Build & push to ECR
-4. **Terraform Plan** (Dev → Staging → Prod)
-5. **Terraform Apply** (Dev auto, Staging/Prod manual approval)
-6. **Frontend Deploy**: Sync to S3 + CloudFront invalidation
+3. **Docker**: Build the Lambda image in CI; build and push it to ECR after CI succeeds
+4. **Terraform**: Format check and validate on CI; production plan after successful CI
+5. **Terraform Apply** (Production approval required)
+6. **Frontend**: Build without AWS credentials, deploy to S3, invalidate CloudFront, then smoke-test API and frontend
 
 ### Required GitHub Secrets
 
 | Secret | Description |
 |--------|-------------|
 | `AWS_ACCOUNT_ID` | 12-digit AWS account ID |
-| `TF_API_TOKEN` | Terraform Cloud API token (optional) |
+No API URL secret is needed; CD reads the API URL from Terraform after deployment and builds the frontend with it.
 
-### Required IAM Role
+### GitHub Actions OIDC Role
 
-Create a GitHub Actions OIDC role in AWS:
+Create a GitHub Actions OIDC provider and a dedicated deployment role. Restrict its trust policy to this repository's `main` branch for ECR push, plan, and post-approval frontend deployment jobs, and the `production` environment for the apply job:
 
 ```json
 {
@@ -149,8 +166,12 @@ Create a GitHub Actions OIDC role in AWS:
       },
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
-        "StringLike": {
-          "token.actions.githubusercontent.com:sub": "repo:<ORG>/<REPO>:*"
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": [
+            "repo:hoanganh-p/serverless-url-shortener:ref:refs/heads/main",
+            "repo:hoanganh-p/serverless-url-shortener:environment:production"
+          ]
         }
       }
     }
@@ -158,7 +179,24 @@ Create a GitHub Actions OIDC role in AWS:
 }
 ```
 
-Attach policies: `AdministratorAccess` (or least-privilege custom policy)
+Do not attach `AdministratorAccess`. The deployment role needs a custom policy for ECR image publishing, Terraform-managed resources, frontend S3 uploads, CloudFront invalidations, and destroy cleanup. If `delete_state_backend` is selected, it also needs permission to list/delete versions in the state bucket, delete that bucket, and delete the DynamoDB lock table. Derive and review the Terraform portion from an actual plan rather than granting broad permissions by guesswork:
+
+```bash
+cd terraform/environments/prod
+umask 077
+terraform plan -var="lambda_image_uri=<your-ecr-image-uri>" -out=/tmp/url-shortener.tfplan
+terraform show -json /tmp/url-shortener.tfplan > /tmp/url-shortener-plan.json
+chmod 600 /tmp/url-shortener.tfplan /tmp/url-shortener-plan.json
+uvx iam-policy-autopilot@latest generate-policies \
+  /tmp/url-shortener-plan.json \
+  --region ap-southeast-1 \
+  --account <AWS_ACCOUNT_ID> \
+  --pretty
+```
+
+Terraform plan files can contain secret values. Keep them on encrypted storage, do not commit or upload them, review the generated policy, and remove both plan files after use. The generated plan policy does not include the separate ECR, S3, or CloudFront CLI operations in the workflow; scope those permissions to the named repository, bucket, and distribution. Test the custom policy before removing any existing permissions from the role.
+
+For stronger separation of duties, add a second reviewer and enable prevention of self-review in the repository's `production` environment settings.
 
 ## Local Development
 
@@ -203,14 +241,15 @@ docker-compose down -v
 
 After deployment, access CloudWatch Dashboard:
 ```
-https://ap-southeast-1.console.aws.amazon.com/cloudwatch/home?region=ap-southeast-1#dashboards:name=url-shortener-dev-overview
+https://ap-southeast-1.console.aws.amazon.com/cloudwatch/home?region=ap-southeast-1#dashboards:name=url-shortener-prod-overview
 ```
 
 Key metrics monitored:
 - Lambda: Invocations, Errors, Duration, Throttles, Concurrent Executions
 - API Gateway: Requests, 4xx/5xx, Latency, Integration Latency
 - DynamoDB: Consumed RCU/WCU, Throttled Requests
-- CloudFront: Requests, Error Rates, Cache Hit Rate, Latency
+- CloudFront: Requests, Error Rates, Data Transfer (CloudFront metrics are queried in `us-east-1`)
+- X-Ray: Lambda active tracing is configured; verify sampled traces in AWS before claiming end-to-end tracing. API Gateway request/response data tracing remains disabled.
 
 Alarms configured:
 - Lambda errors > 5/5min
@@ -220,36 +259,46 @@ Alarms configured:
 - API Gateway latency p99 > 5s
 - DynamoDB throttles > 0
 - CloudFront 4xx rate > 5%, 5xx rate > 1%
-- CloudFront cache hit rate < 80%
 
 ## Cost Optimization
 
 - **DynamoDB**: PAY_PER_REQUEST for unpredictable workloads
-- **Lambda**: Right-size memory (512MB dev, 1024MB prod)
-- **CloudFront**: PriceClass_100 for dev/staging, PriceClass_All for prod
-- **Logs**: 7-day retention for dev, 30-day for prod
-
-Estimated monthly cost (dev): ~$5-15
-Estimated monthly cost (prod): ~$50-200 (depends on traffic)
+- **Lambda**: Right-size memory for the workload
+- **CloudFront**: Use `PriceClass_100` for the demo deployment
+- **Local dev**: Docker Compose + LocalStack avoids AWS dev infrastructure costs
+- **Demo environment**: Destroy production after recording; verify that no AWS resources remain
 
 ## Security
 
 - **IAM**: Least-privilege roles for Lambda
 - **Secrets**: JWT secret in AWS Secrets Manager
 - **Encryption**: DynamoDB encryption at rest, TLS in transit
-- **WAF**: Can be attached to CloudFront/API Gateway (add `waf_web_acl_arn` variable)
+- **WAF**: Not currently deployed; add AWS WAF if the demo needs managed web request filtering.
 - **VPC**: Optional - Lambda can run in VPC for private DynamoDB access
 
 ## Cleanup
 
+You can run `.github/workflows/destroy.yml` from **Actions → Destroy - URL Shortener → Run workflow** on the `main` branch. Type `DESTROY`, inspect the destroy plan, then approve the `production` environment job. This destroys the Terraform-managed application resources and deletes ECR images while retaining the ECR repository.
+
+The optional `delete_state_backend` input also deletes all versions and delete markers in the dedicated Terraform state bucket, then deletes the DynamoDB lock table. Select it only if you will not deploy again without recreating the backend; once deleted, Terraform can no longer initialize its remote state.
+
+For manual cleanup:
+
 ```bash
-# Destroy specific environment
-cd terraform/environments/dev
+# Destroy the production demo environment
+cd terraform/environments/prod
 terraform destroy
 
-# Or destroy all (careful!)
-# This will delete ALL resources including data
+# Remove the ECR repository and all images if not using the destroy workflow.
+# Recreate it with the ECR setup command before the next deployment.
+aws ecr delete-repository \
+  --repository-name url-shortener-api \
+  --region ap-southeast-1 \
+  --force
 ```
+
+The frontend bucket is disposable and configured for Terraform to empty it during destroy. Deployments retain old content-hashed assets until teardown so users with a cached `index.html` can still load them.
+The ECR repository is created separately from Terraform; Terraform manages a lifecycle policy that retains only its five most recently pushed images. The destroy workflow deletes its images but retains the repository so the next CD run can push to it.
 
 ## Troubleshooting
 

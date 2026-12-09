@@ -1,12 +1,12 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
-using System.ComponentModel.DataAnnotations;
 using UrlShortener.Api.DTOs;
 using UrlShortener.Application.Abstractions.Security;
 using UrlShortener.Application.Options;
+using UrlShortener.Application.Services;
 using UrlShortener.Application.Services.Interfaces;
-using UrlShortener.Domain.Entities;
 
 namespace UrlShortener.Api.Controllers;
 
@@ -26,23 +26,20 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("login")]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
+        // ModelState validation from [Required] attributes on DTO
+        if (!ModelState.IsValid)
         {
-            return BadRequest(new { message = "Username and password are required" });
+            return ValidationProblem(ModelState);
         }
 
-        var isValid = await _userService.ValidateUserCredentialsAsync(request.Username, request.Password);
-        if (!isValid)
-        {
-            return Unauthorized(new { message = "Invalid username or password" });
-        }
-
-        var user = await _userService.GetUserByUsernameAsync(request.Username);
+        // Single round-trip: AuthenticateAsync returns User if valid, null if not
+        var user = await _userService.AuthenticateAsync(request.Username, request.Password);
         if (user == null)
         {
-            return Unauthorized(new { message = "User not found" });
+            return Unauthorized(new { message = "Invalid username or password" });
         }
 
         var token = _jwtService.GenerateToken(
@@ -59,40 +56,28 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("register")]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Register([FromBody] RegisterRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Username) ||
-            string.IsNullOrWhiteSpace(request.Password) ||
-            string.IsNullOrWhiteSpace(request.Email))
+        // ModelState validation from Data Annotations on DTO
+        if (!ModelState.IsValid)
         {
-            return BadRequest(new { message = "Username, password, and email are required" });
+            return ValidationProblem(ModelState);
         }
 
-        if (request.Password.Length < 6)
+        var result = await _userService.CreateUserAsync(request.Username, request.Email, request.Password);
+        if (result.IsDuplicate)
         {
-            return BadRequest(new { message = "Password must be at least 6 characters" });
+            return Conflict(new { message = result.ErrorMessage });
+        }
+        if (result.IsFailure)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError,
+                new { message = "Registration failed. Please try again." });
         }
 
-        if (!new EmailAddressAttribute().IsValid(request.Email))
-        {
-            return BadRequest(new { message = "Invalid email format" });
-        }
-
-        var user = new User
-        {
-            Username = request.Username,
-            Email = request.Email,
-            PasswordHash = request.Password,
-            Role = "User"
-        };
-
-        var success = await _userService.CreateUserAsync(user);
-        if (!success)
-        {
-            return Conflict(new { message = "Username or email already exists" });
-        }
-
-        return StatusCode(StatusCodes.Status201Created, new { message = "User registered successfully", userId = user.UserId });
+        return StatusCode(StatusCodes.Status201Created,
+            new { message = "User registered successfully", userId = result.User!.UserId });
     }
 
     [Authorize]

@@ -4,8 +4,8 @@
 
 # S3 Bucket for Frontend
 resource "aws_s3_bucket" "frontend" {
-  bucket = "${var.name_prefix}-frontend-${random_id.suffix.hex}"
-  force_destroy = var.environment != "prod"
+  bucket        = "${var.name_prefix}-frontend-${random_id.suffix.hex}"
+  force_destroy = true
 }
 
 resource "random_id" "suffix" {
@@ -32,7 +32,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "frontend" {
 
 # Block Public Access (CloudFront OAC will handle access)
 resource "aws_s3_bucket_public_access_block" "frontend" {
-  bucket = aws_s3_bucket.frontend.id
+  bucket                  = aws_s3_bucket.frontend.id
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -152,8 +152,8 @@ resource "aws_s3_bucket_policy" "frontend" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Sid       = "AllowCloudFrontOAC"
-      Effect    = "Allow"
+      Sid    = "AllowCloudFrontOAC"
+      Effect = "Allow"
       Principal = {
         Service = "cloudfront.amazonaws.com"
       }
@@ -209,27 +209,6 @@ EOF
 # Attach CloudFront Function to distribution (via default cache behavior)
 # Note: This requires updating the distribution after creation
 # For simplicity, we use custom_error_response above instead
-
-# Sync frontend build to S3 (using null_resource with local-exec for CI/CD)
-# In practice, use GitHub Actions `aws s3 sync` instead
-resource "null_resource" "sync_frontend" {
-  triggers = {
-    build_path = var.build_path
-  }
-
-  provisioner "local-exec" {
-    command = <<-EOT
-      if [ -d "${var.build_path}" ]; then
-        aws s3 sync "${var.build_path}" "s3://${aws_s3_bucket.frontend.id}" --delete --cache-control "public, max-age=31536000, immutable" --exclude "index.html" --exclude "*.json"
-        aws s3 sync "${var.build_path}" "s3://${aws_s3_bucket.frontend.id}" --cache-control "public, max-age=0, must-revalidate" --include "index.html" --include "*.json"
-        aws cloudfront create-invalidation --distribution-id "${aws_cloudfront_distribution.frontend.id}" --paths "/*"
-      else
-        echo "Build path ${var.build_path} does not exist, skipping sync"
-      fi
-    EOT
-    interpreter = ["/bin/bash", "-c"]
-  }
-}
 
 # Outputs
 output "bucket_name" {

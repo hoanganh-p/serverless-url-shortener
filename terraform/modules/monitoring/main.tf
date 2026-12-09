@@ -7,12 +7,28 @@ resource "aws_sns_topic" "alerts" {
   count = var.alert_email != "" ? 1 : 0
   name  = "${var.name_prefix}-alerts"
 
-  tags = var.tags
 }
 
 resource "aws_sns_topic_subscription" "email" {
-  count = var.alert_email != "" ? 1 : 0
+  count     = var.alert_email != "" ? 1 : 0
   topic_arn = aws_sns_topic.alerts[0].arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}
+
+# CloudFront publishes its metrics in us-east-1, so its alarms use an SNS
+# topic in that region as well.
+resource "aws_sns_topic" "cloudfront_alerts" {
+  provider = aws.us_east_1
+  count    = var.alert_email != "" ? 1 : 0
+  name     = "${var.name_prefix}-cloudfront-alerts"
+  tags     = var.tags
+}
+
+resource "aws_sns_topic_subscription" "cloudfront_email" {
+  provider  = aws.us_east_1
+  count     = var.alert_email != "" ? 1 : 0
+  topic_arn = aws_sns_topic.cloudfront_alerts[0].arn
   protocol  = "email"
   endpoint  = var.alert_email
 }
@@ -57,7 +73,7 @@ resource "aws_cloudwatch_metric_alarm" "lambda_duration" {
   metric_name         = "Duration"
   namespace           = "AWS/Lambda"
   period              = 300
-  statistic           = "p99"
+  extended_statistic  = "p99"
   threshold           = 10000
   treat_missing_data  = "notBreaching"
   alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
@@ -158,7 +174,7 @@ resource "aws_cloudwatch_metric_alarm" "api_latency" {
   metric_name         = "Latency"
   namespace           = "AWS/ApiGateway"
   period              = 300
-  statistic           = "p99"
+  extended_statistic  = "p99"
   threshold           = 5000
   treat_missing_data  = "notBreaching"
   alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
@@ -188,7 +204,7 @@ resource "aws_cloudwatch_metric_alarm" "dynamodb_users_throttles" {
     TableName = var.dynamodb_users_table
   }
 
-  tags = var_tags
+  tags = var.tags
 }
 
 resource "aws_cloudwatch_metric_alarm" "dynamodb_urls_throttles" {
@@ -233,6 +249,7 @@ resource "aws_cloudwatch_metric_alarm" "dynamodb_users_consumed_rcu" {
 
 # CloudFront Alarms
 resource "aws_cloudwatch_metric_alarm" "cloudfront_4xx" {
+  provider            = aws.us_east_1
   alarm_name          = "${var.name_prefix}-cloudfront-4xx"
   alarm_description   = "CloudFront 4xx error rate > 5%"
   comparison_operator = "GreaterThanThreshold"
@@ -241,18 +258,20 @@ resource "aws_cloudwatch_metric_alarm" "cloudfront_4xx" {
   namespace           = "AWS/CloudFront"
   period              = 300
   statistic           = "Average"
-  threshold           = 0.05
+  threshold           = 5
   treat_missing_data  = "notBreaching"
-  alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
+  alarm_actions       = var.alert_email != "" ? [aws_sns_topic.cloudfront_alerts[0].arn] : []
 
   dimensions = {
     DistributionId = var.cloudfront_distribution_id
+    Region         = "Global"
   }
 
   tags = var.tags
 }
 
 resource "aws_cloudwatch_metric_alarm" "cloudfront_5xx" {
+  provider            = aws.us_east_1
   alarm_name          = "${var.name_prefix}-cloudfront-5xx"
   alarm_description   = "CloudFront 5xx error rate > 1%"
   comparison_operator = "GreaterThanThreshold"
@@ -261,32 +280,13 @@ resource "aws_cloudwatch_metric_alarm" "cloudfront_5xx" {
   namespace           = "AWS/CloudFront"
   period              = 300
   statistic           = "Average"
-  threshold           = 0.01
+  threshold           = 1
   treat_missing_data  = "notBreaching"
-  alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
+  alarm_actions       = var.alert_email != "" ? [aws_sns_topic.cloudfront_alerts[0].arn] : []
 
   dimensions = {
     DistributionId = var.cloudfront_distribution_id
-  }
-
-  tags = var.tags
-}
-
-resource "aws_cloudwatch_metric_alarm" "cloudfront_cache_hit_rate" {
-  alarm_name          = "${var.name_prefix}-cloudfront-cache-hit-rate"
-  alarm_description   = "CloudFront cache hit rate < 80%"
-  comparison_operator = "LessThanThreshold"
-  evaluation_periods  = 3
-  metric_name         = "CacheHitRate"
-  namespace           = "AWS/CloudFront"
-  period              = 300
-  statistic           = "Average"
-  threshold           = 0.80
-  treat_missing_data  = "notBreaching"
-  alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
-
-  dimensions = {
-    DistributionId = var.cloudfront_distribution_id
+    Region         = "Global"
   }
 
   tags = var.tags
@@ -308,17 +308,17 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title = "Lambda - Invocations, Errors, Duration"
-          view  = "timeSeries"
+          title   = "Lambda - Invocations, Errors, Duration"
+          view    = "timeSeries"
           stacked = false
-          period = 300
-          region = data.aws_region.current.name
+          period  = 300
+          region  = data.aws_region.current.name
           metrics = [
-            ["AWS/Lambda", "Invocations", "FunctionName", var.lambda_function_name, {stat: "Sum", label: "Invocations"}],
-            ["AWS/Lambda", "Errors", "FunctionName", var.lambda_function_name, {stat: "Sum", label: "Errors", color: "#FF0000"}],
-            ["AWS/Lambda", "Duration", "FunctionName", var.lambda_function_name, {stat: "Average", label: "Avg Duration (ms)", yAxis: "right"}],
-            ["AWS/Lambda", "Duration", "FunctionName", var.lambda_function_name, {stat: "p99", label: "P99 Duration (ms)", yAxis: "right"}],
-            ["AWS/Lambda", "Throttles", "FunctionName", var.lambda_function_name, {stat: "Sum", label: "Throttles", color: "#FFA500"}]
+            ["AWS/Lambda", "Invocations", "FunctionName", var.lambda_function_name, { stat : "Sum", label : "Invocations" }],
+            ["AWS/Lambda", "Errors", "FunctionName", var.lambda_function_name, { stat : "Sum", label : "Errors", color : "#FF0000" }],
+            ["AWS/Lambda", "Duration", "FunctionName", var.lambda_function_name, { stat : "Average", label : "Avg Duration (ms)", yAxis : "right" }],
+            ["AWS/Lambda", "Duration", "FunctionName", var.lambda_function_name, { stat : "p99", label : "P99 Duration (ms)", yAxis : "right" }],
+            ["AWS/Lambda", "Throttles", "FunctionName", var.lambda_function_name, { stat : "Sum", label : "Throttles", color : "#FFA500" }]
           ]
         }
       },
@@ -329,14 +329,14 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title = "Lambda - Concurrent Executions & Memory"
-          view  = "timeSeries"
+          title   = "Lambda - Concurrent Executions & Memory"
+          view    = "timeSeries"
           stacked = false
-          period = 300
-          region = data.aws_region.current.name
+          period  = 300
+          region  = data.aws_region.current.name
           metrics = [
-            ["AWS/Lambda", "ConcurrentExecutions", "FunctionName", var.lambda_function_name, {stat: "Maximum", label: "Concurrent Executions"}],
-            ["AWS/Lambda", "UnreservedConcurrentExecutions", "FunctionName", var.lambda_function_name, {stat: "Maximum", label: "Unreserved Concurrent"}]
+            ["AWS/Lambda", "ConcurrentExecutions", "FunctionName", var.lambda_function_name, { stat : "Maximum", label : "Concurrent Executions" }],
+            ["AWS/Lambda", "UnreservedConcurrentExecutions", "FunctionName", var.lambda_function_name, { stat : "Maximum", label : "Unreserved Concurrent" }]
           ]
         }
       },
@@ -349,17 +349,17 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title = "API Gateway - Requests, Errors, Latency"
-          view  = "timeSeries"
+          title   = "API Gateway - Requests, Errors, Latency"
+          view    = "timeSeries"
           stacked = false
-          period = 300
-          region = data.aws_region.current.name
+          period  = 300
+          region  = data.aws_region.current.name
           metrics = [
-            ["AWS/ApiGateway", "Count", "ApiId", var.api_gateway_id, {stat: "Sum", label: "Total Requests"}],
-            ["AWS/ApiGateway", "4XXError", "ApiId", var.api_gateway_id, {stat: "Sum", label: "4xx Errors", color: "#FFA500"}],
-            ["AWS/ApiGateway", "5XXError", "ApiId", var.api_gateway_id, {stat: "Sum", label: "5xx Errors", color: "#FF0000"}],
-            ["AWS/ApiGateway", "Latency", "ApiId", var.api_gateway_id, {stat: "Average", label: "Avg Latency (ms)", yAxis: "right"}],
-            ["AWS/ApiGateway", "Latency", "ApiId", var.api_gateway_id, {stat: "p99", label: "P99 Latency (ms)", yAxis: "right"}]
+            ["AWS/ApiGateway", "Count", "ApiId", var.api_gateway_id, { stat : "Sum", label : "Total Requests" }],
+            ["AWS/ApiGateway", "4XXError", "ApiId", var.api_gateway_id, { stat : "Sum", label : "4xx Errors", color : "#FFA500" }],
+            ["AWS/ApiGateway", "5XXError", "ApiId", var.api_gateway_id, { stat : "Sum", label : "5xx Errors", color : "#FF0000" }],
+            ["AWS/ApiGateway", "Latency", "ApiId", var.api_gateway_id, { stat : "Average", label : "Avg Latency (ms)", yAxis : "right" }],
+            ["AWS/ApiGateway", "Latency", "ApiId", var.api_gateway_id, { stat : "p99", label : "P99 Latency (ms)", yAxis : "right" }]
           ]
         }
       },
@@ -370,14 +370,14 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title = "API Gateway - Integration Latency"
-          view  = "timeSeries"
+          title   = "API Gateway - Integration Latency"
+          view    = "timeSeries"
           stacked = false
-          period = 300
-          region = data.aws_region.current.name
+          period  = 300
+          region  = data.aws_region.current.name
           metrics = [
-            ["AWS/ApiGateway", "IntegrationLatency", "ApiId", var.api_gateway_id, {stat: "Average", label: "Avg Integration Latency"}],
-            ["AWS/ApiGateway", "IntegrationLatency", "ApiId", var.api_gateway_id, {stat: "p99", label: "P99 Integration Latency"}]
+            ["AWS/ApiGateway", "IntegrationLatency", "ApiId", var.api_gateway_id, { stat : "Average", label : "Avg Integration Latency" }],
+            ["AWS/ApiGateway", "IntegrationLatency", "ApiId", var.api_gateway_id, { stat : "p99", label : "P99 Integration Latency" }]
           ]
         }
       },
@@ -390,17 +390,17 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title = "DynamoDB Users Table - Reads/Writes/Throttles"
-          view  = "timeSeries"
+          title   = "DynamoDB Users Table - Reads/Writes/Throttles"
+          view    = "timeSeries"
           stacked = false
-          period = 300
-          region = data.aws_region.current.name
+          period  = 300
+          region  = data.aws_region.current.name
           metrics = [
-            ["AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", var.dynamodb_users_table, {stat: "Sum", label: "Consumed RCU"}],
-            ["AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName", var.dynamodb_users_table, {stat: "Sum", label: "Consumed WCU"}],
-            ["AWS/DynamoDB", "ThrottledRequests", "TableName", var.dynamodb_users_table, {stat: "Sum", label: "Throttled Requests", color: "#FF0000"}],
-            ["AWS/DynamoDB", "ReadThrottleEvents", "TableName", var.dynamodb_users_table, {stat: "Sum", label: "Read Throttles", color: "#FFA500"}],
-            ["AWS/DynamoDB", "WriteThrottleEvents", "TableName", var.dynamodb_users_table, {stat: "Sum", label: "Write Throttles", color: "#FFA500"}]
+            ["AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", var.dynamodb_users_table, { stat : "Sum", label : "Consumed RCU" }],
+            ["AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName", var.dynamodb_users_table, { stat : "Sum", label : "Consumed WCU" }],
+            ["AWS/DynamoDB", "ThrottledRequests", "TableName", var.dynamodb_users_table, { stat : "Sum", label : "Throttled Requests", color : "#FF0000" }],
+            ["AWS/DynamoDB", "ReadThrottleEvents", "TableName", var.dynamodb_users_table, { stat : "Sum", label : "Read Throttles", color : "#FFA500" }],
+            ["AWS/DynamoDB", "WriteThrottleEvents", "TableName", var.dynamodb_users_table, { stat : "Sum", label : "Write Throttles", color : "#FFA500" }]
           ]
         }
       },
@@ -411,17 +411,17 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title = "DynamoDB URLs Table - Reads/Writes/Throttles"
-          view  = "timeSeries"
+          title   = "DynamoDB URLs Table - Reads/Writes/Throttles"
+          view    = "timeSeries"
           stacked = false
-          period = 300
-          region = data.aws_region.current.name
+          period  = 300
+          region  = data.aws_region.current.name
           metrics = [
-            ["AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", var.dynamodb_urls_table, {stat: "Sum", label: "Consumed RCU"}],
-            ["AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName", var.dynamodb_urls_table, {stat: "Sum", label: "Consumed WCU"}],
-            ["AWS/DynamoDB", "ThrottledRequests", "TableName", var.dynamodb_urls_table, {stat: "Sum", label: "Throttled Requests", color: "#FF0000"}],
-            ["AWS/DynamoDB", "ReadThrottleEvents", "TableName", var.dynamodb_urls_table, {stat: "Sum", label: "Read Throttles", color: "#FFA500"}],
-            ["AWS/DynamoDB", "WriteThrottleEvents", "TableName", var.dynamodb_urls_table, {stat: "Sum", label: "Write Throttles", color: "#FFA500"}]
+            ["AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", var.dynamodb_urls_table, { stat : "Sum", label : "Consumed RCU" }],
+            ["AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName", var.dynamodb_urls_table, { stat : "Sum", label : "Consumed WCU" }],
+            ["AWS/DynamoDB", "ThrottledRequests", "TableName", var.dynamodb_urls_table, { stat : "Sum", label : "Throttled Requests", color : "#FF0000" }],
+            ["AWS/DynamoDB", "ReadThrottleEvents", "TableName", var.dynamodb_urls_table, { stat : "Sum", label : "Read Throttles", color : "#FFA500" }],
+            ["AWS/DynamoDB", "WriteThrottleEvents", "TableName", var.dynamodb_urls_table, { stat : "Sum", label : "Write Throttles", color : "#FFA500" }]
           ]
         }
       },
@@ -434,16 +434,15 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title = "CloudFront - Requests, Errors, Cache Hit Rate"
-          view  = "timeSeries"
+          title   = "CloudFront - Requests and Errors"
+          view    = "timeSeries"
           stacked = false
-          period = 300
-          region = data.aws_region.current.name
+          period  = 300
+          region  = "us-east-1"
           metrics = [
-            ["AWS/CloudFront", "Requests", "DistributionId", var.cloudfront_distribution_id, {stat: "Sum", label: "Total Requests"}],
-            ["AWS/CloudFront", "4xxErrorRate", "DistributionId", var.cloudfront_distribution_id, {stat: "Average", label: "4xx Error Rate", yAxis: "right"}],
-            ["AWS/CloudFront", "5xxErrorRate", "DistributionId", var.cloudfront_distribution_id, {stat: "Average", label: "5xx Error Rate", yAxis: "right"}],
-            ["AWS/CloudFront", "CacheHitRate", "DistributionId", var.cloudfront_distribution_id, {stat: "Average", label: "Cache Hit Rate", yAxis: "right"}]
+            ["AWS/CloudFront", "Requests", "DistributionId", var.cloudfront_distribution_id, "Region", "Global", { stat : "Sum", label : "Total Requests" }],
+            ["AWS/CloudFront", "4xxErrorRate", "DistributionId", var.cloudfront_distribution_id, "Region", "Global", { stat : "Average", label : "4xx Error Rate", yAxis : "right" }],
+            ["AWS/CloudFront", "5xxErrorRate", "DistributionId", var.cloudfront_distribution_id, "Region", "Global", { stat : "Average", label : "5xx Error Rate", yAxis : "right" }]
           ]
         }
       },
@@ -454,21 +453,19 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 12
         height = 6
         properties = {
-          title = "CloudFront - Latency & Data Transfer"
-          view  = "timeSeries"
+          title   = "CloudFront - Data Transfer"
+          view    = "timeSeries"
           stacked = false
-          period = 300
-          region = data.aws_region.current.name
+          period  = 300
+          region  = "us-east-1"
           metrics = [
-            ["AWS/CloudFront", "OriginLatency", "DistributionId", var.cloudfront_distribution_id, {stat: "Average", label: "Avg Origin Latency (ms)"}],
-            ["AWS/CloudFront", "OriginLatency", "DistributionId", var.cloudfront_distribution_id, {stat: "p99", label: "P99 Origin Latency (ms)"}],
-            ["AWS/CloudFront", "BytesDownloaded", "DistributionId", var.cloudfront_distribution_id, {stat: "Sum", label: "Bytes Downloaded", yAxis: "right"}],
-            ["AWS/CloudFront", "BytesUploaded", "DistributionId", var.cloudfront_distribution_id, {stat: "Sum", label: "Bytes Uploaded", yAxis: "right"}]
+            ["AWS/CloudFront", "BytesDownloaded", "DistributionId", var.cloudfront_distribution_id, "Region", "Global", { stat : "Sum", label : "Bytes Downloaded", yAxis : "right" }],
+            ["AWS/CloudFront", "BytesUploaded", "DistributionId", var.cloudfront_distribution_id, "Region", "Global", { stat : "Sum", label : "Bytes Uploaded", yAxis : "right" }]
           ]
         }
       },
 
-      # Row 5: Custom Application Metrics (if you push them)
+      # Row 5: Custom Application Metrics (EMF - extracted from Lambda logs)
       {
         type   = "metric"
         x      = 0
@@ -476,39 +473,38 @@ resource "aws_cloudwatch_dashboard" "main" {
         width  = 24
         height = 6
         properties = {
-          title = "Application - URL Shortener Business Metrics"
-          view  = "timeSeries"
+          title   = "Application - URL Shortener Business Metrics"
+          view    = "timeSeries"
           stacked = false
-          period = 300
-          region = data.aws_region.current.name
+          period  = 300
+          region  = data.aws_region.current.name
           metrics = [
-            ["UrlShortener", "UrlsCreated", {stat: "Sum", label: "URLs Created"}],
-            ["UrlShortener", "Redirects", {stat: "Sum", label: "Redirects"}],
-            ["UrlShortener", "UrlCreationErrors", {stat: "Sum", label: "Creation Errors", color: "#FF0000"}],
-            ["UrlShortener", "ActiveUsers", {stat: "Maximum", label: "Active Users", yAxis: "right"}]
+            ["UrlShortener", "UrlsCreated", "Environment", var.environment, { stat : "Sum", label : "URLs Created" }],
+            ["UrlShortener", "Redirects", "Environment", var.environment, { stat : "Sum", label : "Redirects" }],
+            ["UrlShortener", "UrlCreationErrors", "Environment", var.environment, { stat : "Sum", label : "Creation Errors", color : "#FF0000" }]
           ]
         }
       }
     ]
   })
 
-  tags = var.tags
 }
 
 # X-Ray Sampling Rule (if enabled)
 resource "aws_xray_sampling_rule" "default" {
-  count = var.enable_xray ? 1 : 0
-  rule_name = "${var.name_prefix}-sampling"
-  priority = 1000
-  fixed_rate = 0.1
+  count          = var.enable_xray ? 1 : 0
+  version        = 1
+  rule_name      = "${var.name_prefix}-sampling"
+  priority       = 1000
+  fixed_rate     = 0.1
   reservoir_size = 5
-  service_name = var.name_prefix
-  service_type = "*"
-  host = "*"
-  http_method = "*"
-  url_path = "*"
-  resource_arn = "*"
-  attributes = {}
+  service_name   = var.name_prefix
+  service_type   = "*"
+  host           = "*"
+  http_method    = "*"
+  url_path       = "*"
+  resource_arn   = "*"
+  attributes     = {}
 }
 
 data "aws_region" "current" {}
@@ -526,4 +522,9 @@ output "dashboard_name" {
 output "sns_topic_arn" {
   value       = var.alert_email != "" ? aws_sns_topic.alerts[0].arn : ""
   description = "SNS topic ARN for alarms"
+}
+
+output "cloudfront_alerts_topic_arn" {
+  value       = var.alert_email != "" ? aws_sns_topic.cloudfront_alerts[0].arn : ""
+  description = "SNS topic ARN for CloudFront alarms in us-east-1"
 }

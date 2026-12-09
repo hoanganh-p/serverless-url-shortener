@@ -4,8 +4,6 @@
 *.tfplan
 *.tfplan.*
 .terraform/
-.terraform.lock.hcr
-
 # IDE
 .vscode/
 .idea/

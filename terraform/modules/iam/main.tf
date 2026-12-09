@@ -9,8 +9,8 @@ resource "aws_iam_role" "lambda" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Action    = "sts:AssumeRole"
-      Effect    = "Allow"
+      Action = "sts:AssumeRole"
+      Effect = "Allow"
       Principal = {
         Service = "lambda.amazonaws.com"
       }
@@ -29,17 +29,17 @@ resource "aws_iam_role_policy" "lambda_basic" {
     Version = "2012-10-17"
     Statement = [
       {
-        Effect   = "Allow"
-        Action   = [
+        Effect = "Allow"
+        Action = [
           "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:*:*:*"
+        Resource = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${var.name_prefix}-api:*"
       },
       {
-        Effect   = "Allow"
-        Action   = [
+        Effect = "Allow"
+        Action = [
           "xray:PutTraceSegments",
           "xray:PutTelemetryRecords",
           "xray:GetSamplingRules",
@@ -59,8 +59,8 @@ resource "aws_iam_role_policy" "lambda_dynamodb" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = [
+      Effect = "Allow"
+      Action = [
         "dynamodb:GetItem",
         "dynamodb:PutItem",
         "dynamodb:UpdateItem",
@@ -71,12 +71,12 @@ resource "aws_iam_role_policy" "lambda_dynamodb" {
         "dynamodb:BatchWriteItem",
         "dynamodb:ConditionCheckItem"
       ]
-      Resource = [
+      Resource = flatten([
         for arn in var.dynamodb_table_names : [
           "arn:aws:dynamodb:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/${arn}",
           "arn:aws:dynamodb:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/${arn}/index/*"
         ]
-      ]
+      ])
     }]
   })
 }
@@ -89,12 +89,12 @@ resource "aws_iam_role_policy" "lambda_secrets" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = [
+      Effect = "Allow"
+      Action = [
         "secretsmanager:GetSecretValue",
         "secretsmanager:DescribeSecret"
       ]
-      Resource = var.jwt_secret_arn != "" ? [var.jwt_secret_arn] : []
+      Resource = [aws_secretsmanager_secret.jwt.arn]
     }]
   })
 }
@@ -107,8 +107,8 @@ resource "aws_iam_role_policy" "lambda_cloudwatch" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = [
+      Effect = "Allow"
+      Action = [
         "cloudwatch:PutMetricData"
       ]
       Resource = "*"
@@ -123,25 +123,26 @@ resource "aws_iam_role_policy" "lambda_cloudwatch" {
 
 # JWT Secret in Secrets Manager
 resource "aws_secretsmanager_secret" "jwt" {
-  name        = "${var.name_prefix}/jwt-secret"
-  description = "JWT signing secret for URL Shortener API"
-  tags        = var.tags
+  name                    = "${var.name_prefix}/jwt-secret"
+  description             = "JWT signing secret for URL Shortener API"
+  recovery_window_in_days = 0
+  tags                    = var.tags
 }
 
 resource "aws_secretsmanager_secret_version" "jwt" {
   secret_id = aws_secretsmanager_secret.jwt.id
   secret_string = jsonencode({
-    SecretKey = var.jwt_secret_value != "" ? var.jwt_secret_value : random_password.jwt_secret.result
-    Issuer    = "url-shortener-api"
-    Audience  = "url-shortener-client"
+    SecretKey           = var.jwt_secret_value != "" ? var.jwt_secret_value : random_password.jwt_secret.result
+    Issuer              = "url-shortener-api"
+    Audience            = "url-shortener-client"
     ExpirationInMinutes = 60
   })
 }
 
 # Generate random JWT secret if not provided
 resource "random_password" "jwt_secret" {
-  length  = 64
-  special = true
+  length           = 64
+  special          = true
   override_special = "_-="
 }
 

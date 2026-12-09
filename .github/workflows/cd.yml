@@ -1,0 +1,292 @@
+name: CD - URL Shortener
+
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+on:
+  workflow_run:
+    workflows: ["CI - URL Shortener"]
+    types: [completed]
+    branches: [main]
+
+env:
+  AWS_REGION: ap-southeast-1
+  ECR_REPOSITORY: url-shortener-api
+  TERRAFORM_VERSION: 1.9.0
+
+permissions:
+  contents: read
+
+jobs:
+  # Build and push the image
+  docker-build:
+    name: Build & Push Docker Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsRole
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build and push Lambda image
+        id: image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ./backend
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.event.workflow_run.head_sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Set image URI output
+        id: image-uri
+        run: |
+          echo "image_uri=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}@${{ steps.image.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+    outputs:
+      image_uri: ${{ steps.image-uri.outputs.image_uri }}
+
+  # Plan the production deployment
+  terraform-plan-prod:
+    name: Terraform Plan (Production)
+    needs: docker-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: ./terraform/environments/prod
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsRole
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Terraform Init
+        run: terraform init -lockfile=readonly
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          terraform plan \
+            -var="lambda_image_uri=${{ needs.docker-build.outputs.image_uri }}" \
+            -out=tfplan
+        env:
+          TF_VAR_aws_region: ${{ env.AWS_REGION }}
+          TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+
+      - name: Upload Plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: terraform-plan-prod
+          path: terraform/environments/prod/tfplan
+          retention-days: 3
+          overwrite: true
+
+      - name: Post redacted plan summary
+        run: |
+          echo "### Terraform Plan (Production) 📋" >> $GITHUB_STEP_SUMMARY
+          echo 'Resource changes (full plan is available in the short-lived artifact):' >> $GITHUB_STEP_SUMMARY
+          terraform show -json tfplan | jq -r '.resource_changes[]? | [.address, (.change.actions | join(","))] | @tsv' >> $GITHUB_STEP_SUMMARY
+
+  # Apply production after approval
+  terraform-apply-prod:
+    name: Terraform Apply (Production)
+    needs: terraform-plan-prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: ./terraform/environments/prod
+    environment: production
+    outputs:
+      api_base_url: ${{ steps.outputs.outputs.api_base_url }}
+      s3_bucket_name: ${{ steps.outputs.outputs.s3_bucket_name }}
+      cloudfront_distribution_id: ${{ steps.outputs.outputs.cloudfront_distribution_id }}
+      frontend_url: ${{ steps.outputs.outputs.frontend_url }}
+      monitoring_dashboard: ${{ steps.outputs.outputs.monitoring_dashboard }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsRole
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Terraform Init
+        run: terraform init -lockfile=readonly
+
+      - name: Download Plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: terraform-plan-prod
+          path: terraform/environments/prod
+
+      - name: Clean legacy empty URL owner keys before creating the GSI
+        run: bash ../../scripts/migrate-empty-url-user-ids.sh
+        env:
+          AWS_REGION: ${{ env.AWS_REGION }}
+          URLS_TABLE: url-shortener-prod-urls
+
+      - name: Terraform Apply
+        run: terraform apply -auto-approve tfplan
+
+      - name: Capture deployment outputs
+        id: outputs
+        run: |
+          echo "api_base_url=$(terraform output -raw api_base_url)" >> "$GITHUB_OUTPUT"
+          echo "s3_bucket_name=$(terraform output -raw s3_bucket_name)" >> "$GITHUB_OUTPUT"
+          echo "cloudfront_distribution_id=$(terraform output -raw cloudfront_distribution_id)" >> "$GITHUB_OUTPUT"
+          echo "frontend_url=$(terraform output -raw frontend_url)" >> "$GITHUB_OUTPUT"
+          echo "monitoring_dashboard=$(terraform output -raw monitoring_dashboard)" >> "$GITHUB_OUTPUT"
+
+  frontend-build:
+    name: Build Frontend (No AWS Credentials)
+    needs: terraform-apply-prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: ./frontend
+
+      - name: Build frontend
+        run: npm run build
+        working-directory: ./frontend
+        env:
+          REACT_APP_API_URL: ${{ needs.terraform-apply-prod.outputs.api_base_url }}
+
+      - name: Upload frontend build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-build
+          path: frontend/build/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  frontend-deploy:
+    name: Deploy Frontend and Smoke Test
+    needs: [terraform-apply-prod, frontend-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Download frontend build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frontend-build
+          path: frontend-build
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsRole
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload frontend assets to S3
+        run: |
+          aws s3 sync frontend-build/ "s3://${S3_BUCKET_NAME}" \
+            --cache-control "public, max-age=31536000, immutable" \
+            --exclude "index.html" --exclude "*.json"
+          aws s3 sync frontend-build/ "s3://${S3_BUCKET_NAME}" \
+            --cache-control "public, max-age=0, must-revalidate" \
+            --exclude "*" --include "index.html" --include "*.json"
+        env:
+          S3_BUCKET_NAME: ${{ needs.terraform-apply-prod.outputs.s3_bucket_name }}
+
+      - name: Invalidate CloudFront Cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --paths "/*"
+        env:
+          CLOUDFRONT_DISTRIBUTION_ID: ${{ needs.terraform-apply-prod.outputs.cloudfront_distribution_id }}
+
+      - name: Smoke test deployed endpoints
+        run: ./scripts/smoke-test.sh
+        env:
+          API_BASE_URL: ${{ needs.terraform-apply-prod.outputs.api_base_url }}
+          FRONTEND_URL: ${{ needs.terraform-apply-prod.outputs.frontend_url }}
+
+      - name: Output Deployment Info
+        run: |
+          echo "### Production Deployment Complete ✅" >> $GITHUB_STEP_SUMMARY
+          echo "API URL: $API_BASE_URL" >> $GITHUB_STEP_SUMMARY
+          echo "Frontend URL: $FRONTEND_URL" >> $GITHUB_STEP_SUMMARY
+          echo "Dashboard: https://${{ env.AWS_REGION }}.console.aws.amazon.com/cloudwatch/home?region=${{ env.AWS_REGION }}#dashboards:name=$MONITORING_DASHBOARD" >> $GITHUB_STEP_SUMMARY
+        env:
+          API_BASE_URL: ${{ needs.terraform-apply-prod.outputs.api_base_url }}
+          FRONTEND_URL: ${{ needs.terraform-apply-prod.outputs.frontend_url }}
+          MONITORING_DASHBOARD: ${{ needs.terraform-apply-prod.outputs.monitoring_dashboard }}

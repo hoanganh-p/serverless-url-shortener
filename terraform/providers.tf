@@ -20,14 +20,6 @@ terraform {
     }
   }
 
-  # Backend configuration - will be overridden per environment
-  backend "s3" {
-    bucket         = "url-shortener-terraform-state"
-    key            = "global/terraform.tfstate"
-    region         = "ap-southeast-1"
-    dynamodb_table = "terraform-locks"
-    encrypt        = true
-  }
 }
 
 provider "aws" {

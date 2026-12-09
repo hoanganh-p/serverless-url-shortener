@@ -1,29 +1,27 @@
 # ============================================================
-# DynamoDB Module - Single-table design with GSIs
+# DynamoDB Module - Separate tables with access-pattern GSIs
 # ============================================================
 
 # Users Table
 resource "aws_dynamodb_table" "users" {
-  name           = "${var.name_prefix}-users"
-  billing_mode   = var.billing_mode
-  hash_key       = "PK"
-  range_key      = "SK"
-  deletion_protection = var.environment == "prod"
+  name                        = "${var.name_prefix}-users"
+  billing_mode                = var.billing_mode
+  hash_key                    = "UserId"
+  deletion_protection_enabled = var.environment == "prod"
 
   attribute {
-    name = "PK"
+    name = "UserId"
     type = "S"
   }
 
   attribute {
-    name = "SK"
+    name = "Username"
     type = "S"
   }
 
-  # GSI for email lookups
   global_secondary_index {
-    name            = "EmailIndex"
-    hash_key        = "SK"
+    name            = "UsernameIndex"
+    hash_key        = "Username"
     projection_type = "ALL"
   }
 
@@ -45,26 +43,24 @@ resource "aws_dynamodb_table" "users" {
 
 # ShortUrls Table
 resource "aws_dynamodb_table" "urls" {
-  name           = "${var.name_prefix}-urls"
-  billing_mode   = var.billing_mode
-  hash_key       = "PK"
-  range_key      = "SK"
-  deletion_protection = var.environment == "prod"
+  name                        = "${var.name_prefix}-urls"
+  billing_mode                = var.billing_mode
+  hash_key                    = "ShortCode"
+  deletion_protection_enabled = var.environment == "prod"
 
   attribute {
-    name = "PK"
+    name = "ShortCode"
     type = "S"
   }
 
   attribute {
-    name = "SK"
+    name = "UserId"
     type = "S"
   }
 
-  # GSI for short code lookups (redirect path)
   global_secondary_index {
-    name            = "CodeIndex"
-    hash_key        = "SK"
+    name            = "UserIdIndex"
+    hash_key        = "UserId"
     projection_type = "ALL"
   }
 

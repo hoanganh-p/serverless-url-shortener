@@ -36,39 +36,33 @@ public class UrlService : IUrlService
         while (retries > 0)
         {
             code = GenerateShortCode();
-            var existing = await _repository.GetByShortCodeAsync(code);
-            if (existing == null)
+            var url = new ShortUrl
             {
-                break;
+                ShortCode = code,
+                OriginalUrl = originalUrl,
+                UserId = userId,
+                CreatedAt = DateTime.UtcNow,
+                IsActive = true,
+                TotalClicks = 0
+            };
+
+            try
+            {
+                if (await _repository.AddAsync(url))
+                {
+                    return url;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Unexpected error while saving URL.");
+                throw;
             }
 
             retries--;
-            if (retries == 0)
-            {
-                throw new Exception("Failed to generate unique short code after retries.");
-            }
         }
 
-        var url = new ShortUrl
-        {
-            ShortCode = code,
-            OriginalUrl = originalUrl,
-            UserId = userId,
-            CreatedAt = DateTime.UtcNow,
-            IsActive = true,
-            TotalClicks = 0
-        };
-
-        try
-        {
-            await _repository.AddAsync(url);
-            return url;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Unexpected error while saving URL.");
-            throw;
-        }
+        throw new Exception("Failed to generate unique short code after retries.");
     }
 
     public Task<ShortUrl?> GetAsync(string shortCode)
@@ -188,19 +182,37 @@ public class UrlService : IUrlService
 
         try
         {
-            var url = await _repository.GetByShortCodeAsync(shortCode);
-            if (url == null)
-            {
-                return null;
-            }
-
-            url.TotalClicks++;
-            await _repository.UpdateAsync(url);
-            return url;
+            return await _repository.IncrementClicksAsync(shortCode);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error while incrementing clicks for shortCode: {ShortCode}", shortCode);
+            throw;
+        }
+    }
+
+    public async Task<bool> DeactivateAsync(string shortCode, string userId)
+    {
+        if (string.IsNullOrWhiteSpace(shortCode) || string.IsNullOrWhiteSpace(userId))
+        {
+            throw new ArgumentException("ShortCode and UserId cannot be empty.");
+        }
+
+        try
+        {
+            var url = await _repository.GetByShortCodeAsync(shortCode);
+            if (url == null || url.UserId != userId)
+            {
+                return false;
+            }
+
+            url.IsActive = false;
+            await _repository.UpdateAsync(url);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error while deactivating URL for shortCode: {ShortCode}", shortCode);
             throw;
         }
     }

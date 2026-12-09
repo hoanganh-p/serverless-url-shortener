@@ -20,6 +20,8 @@ public class UrlServiceTests
         _mockRepository = new Mock<IUrlRepository>();
         _mockLogger = new Mock<ILogger<UrlService>>();
         _service = new UrlService(_mockRepository.Object, _mockLogger.Object);
+        _mockRepository.Setup(r => r.AddAsync(It.IsAny<ShortUrl>()))
+            .ReturnsAsync(true);
     }
 
     [Fact]
@@ -105,15 +107,11 @@ public class UrlServiceTests
         // Arrange
         var originalUrl = "https://example.com";
         var callCount = 0;
-
-        // Setup to return a collision on first call, then null on subsequent calls
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(It.IsAny<string>()))
-            .Returns<string>(code =>
+        _mockRepository.Setup(r => r.AddAsync(It.IsAny<ShortUrl>()))
+            .ReturnsAsync(() =>
             {
                 callCount++;
-                if (callCount == 1)
-                    return Task.FromResult<ShortUrl?>(new ShortUrl { ShortCode = code });
-                return Task.FromResult<ShortUrl?>(null);
+                return callCount > 1;
             });
 
         // Act
@@ -122,7 +120,7 @@ public class UrlServiceTests
         // Assert
         result.Should().NotBeNull();
         callCount.Should().Be(2); // First call = collision, second call = success
-        _mockRepository.Verify(r => r.AddAsync(It.IsAny<ShortUrl>()), Times.Once);
+        _mockRepository.Verify(r => r.AddAsync(It.IsAny<ShortUrl>()), Times.Exactly(2));
     }
 
     [Fact]
@@ -132,6 +130,8 @@ public class UrlServiceTests
         var originalUrl = "https://example.com";
         _mockRepository.Setup(r => r.GetByShortCodeAsync(It.IsAny<string>()))
             .ReturnsAsync(new ShortUrl { ShortCode = "existing" });
+        _mockRepository.Setup(r => r.AddAsync(It.IsAny<ShortUrl>()))
+            .ReturnsAsync(false);
 
         // Act & Assert
         await _service.Invoking(s => s.CreateAsync(originalUrl))
@@ -368,8 +368,8 @@ public class UrlServiceTests
         // Arrange
         var shortCode = "abc123";
         var url = new ShortUrl { ShortCode = shortCode, TotalClicks = 5 };
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(shortCode))
-            .ReturnsAsync(url);
+        _mockRepository.Setup(r => r.IncrementClicksAsync(shortCode))
+            .ReturnsAsync(new ShortUrl { ShortCode = shortCode, TotalClicks = 6 });
 
         // Act
         var result = await _service.IncrementClicksAsync(shortCode);
@@ -377,14 +377,14 @@ public class UrlServiceTests
         // Assert
         result.Should().NotBeNull();
         result!.TotalClicks.Should().Be(6);
-        _mockRepository.Verify(r => r.UpdateAsync(It.Is<ShortUrl>(u => u.TotalClicks == 6)), Times.Once);
+        _mockRepository.Verify(r => r.IncrementClicksAsync(shortCode), Times.Once);
     }
 
     [Fact]
     public async Task IncrementClicksAsync_WithNonExistentUrl_ShouldReturnNull()
     {
         // Arrange
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(It.IsAny<string>()))
+        _mockRepository.Setup(r => r.IncrementClicksAsync(It.IsAny<string>()))
             .ReturnsAsync((ShortUrl?)null);
 
         // Act

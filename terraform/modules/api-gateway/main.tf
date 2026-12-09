@@ -21,11 +21,11 @@ resource "aws_apigatewayv2_api" "http" {
 
 # Lambda Integration
 resource "aws_apigatewayv2_integration" "lambda" {
-  api_id           = aws_apigatewayv2_api.http.id
-  integration_type = "AWS_PROXY"
-  integration_uri  = var.lambda_function_arn
+  api_id                 = aws_apigatewayv2_api.http.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = var.lambda_alias_arn
   payload_format_version = "2.0"
-  timeout_milliseconds = 30000
+  timeout_milliseconds   = 30000
 }
 
 # Routes
@@ -71,6 +71,24 @@ resource "aws_apigatewayv2_route" "health" {
   target    = "integrations/${aws_apigatewayv2_integration.lambda.id}"
 }
 
+resource "aws_apigatewayv2_route" "auth_login" {
+  api_id    = aws_apigatewayv2_api.http.id
+  route_key = "POST /api/auth/login"
+  target    = "integrations/${aws_apigatewayv2_integration.lambda.id}"
+}
+
+resource "aws_apigatewayv2_route" "auth_register" {
+  api_id    = aws_apigatewayv2_api.http.id
+  route_key = "POST /api/auth/register"
+  target    = "integrations/${aws_apigatewayv2_integration.lambda.id}"
+}
+
+resource "aws_apigatewayv2_route" "auth_me" {
+  api_id    = aws_apigatewayv2_api.http.id
+  route_key = "GET /api/auth/me"
+  target    = "integrations/${aws_apigatewayv2_integration.lambda.id}"
+}
+
 resource "aws_apigatewayv2_route" "root" {
   api_id    = aws_apigatewayv2_api.http.id
   route_key = "GET /"
@@ -85,32 +103,49 @@ resource "aws_apigatewayv2_stage" "default" {
 
   access_log_settings {
     destination_arn = aws_cloudwatch_log_group.api_gateway.arn
-    format          = jsonencode({
-      requestId       = "$context.requestId"
-      ip              = "$context.identity.sourceIp"
-      requestTime     = "$context.requestTime"
-      httpMethod      = "$context.httpMethod"
-      routeKey        = "$context.routeKey"
-      status          = "$context.status"
-      protocol        = "$context.protocol"
-      responseLength  = "$context.responseLength"
+    format = jsonencode({
+      requestId               = "$context.requestId"
+      ip                      = "$context.identity.sourceIp"
+      requestTime             = "$context.requestTime"
+      httpMethod              = "$context.httpMethod"
+      routeKey                = "$context.routeKey"
+      status                  = "$context.status"
+      protocol                = "$context.protocol"
+      responseLength          = "$context.responseLength"
       integrationErrorMessage = "$context.integrationErrorMessage"
     })
   }
 
   default_route_settings {
     detailed_metrics_enabled = true
-    logging_level           = "INFO"
-    data_trace_enabled      = var.enable_xray
-    throttling_rate_limit   = 1000
-    throttling_burst_limit  = 2000
+    logging_level            = "INFO"
+    data_trace_enabled       = false
+    throttling_rate_limit    = 1000
+    throttling_burst_limit   = 2000
   }
 
-  route_settings = {
-    "GET /{code}" = {
-      throttling_rate_limit  = 5000
-      throttling_burst_limit = 10000
-    }
+  route_settings {
+    route_key              = "GET /{code}"
+    throttling_rate_limit  = 5000
+    throttling_burst_limit = 10000
+  }
+
+  route_settings {
+    route_key              = "POST /api/auth/login"
+    throttling_rate_limit  = 5
+    throttling_burst_limit = 10
+  }
+
+  route_settings {
+    route_key              = "POST /api/auth/register"
+    throttling_rate_limit  = 5
+    throttling_burst_limit = 10
+  }
+
+  route_settings {
+    route_key              = "POST /api/url/create"
+    throttling_rate_limit  = 20
+    throttling_burst_limit = 40
   }
 }
 
@@ -118,7 +153,7 @@ resource "aws_apigatewayv2_stage" "default" {
 resource "aws_lambda_permission" "api_gateway" {
   statement_id  = "AllowAPIGatewayInvoke"
   action        = "lambda:InvokeFunction"
-  function_name = var.lambda_function_name
+  function_name = var.lambda_alias_arn
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
 }

@@ -7,6 +7,7 @@ resource "aws_lambda_function" "api" {
   function_name = "${var.name_prefix}-api"
   package_type  = "Image"
   role          = var.iam_role_arn
+  publish       = true
 
   image_uri = var.image_uri != "" ? var.image_uri : "public.ecr.aws/lambda/dotnet:10-${var.environment == "prod" ? "latest" : "latest"}"
 
@@ -16,19 +17,19 @@ resource "aws_lambda_function" "api" {
   # Environment variables
   environment {
     variables = {
-      ASPNETCORE_ENVIRONMENT                 = var.environment == "prod" ? "Production" : "Development"
-      AWS_REGION                             = data.aws_region.current.name
-      DYNAMODB_USERS_TABLE                   = var.dynamodb_users_table
-      DYNAMODB_URLS_TABLE                    = var.dynamodb_urls_table
-      JWT_SECRET_ARN                         = var.jwt_secret_arn
-      JwtSettings__Issuer                    = "url-shortener-api"
-      JwtSettings__Audience                  = "url-shortener-client"
-      JwtSettings__ExpirationInMinutes       = "60"
-      AllowedOrigins                         = var.allowed_origins
-      BaseUrl                                = var.base_url
+      ASPNETCORE_ENVIRONMENT           = var.environment == "prod" ? "Production" : "Development"
+      AWS_REGION                       = data.aws_region.current.name
+      DYNAMODB_USERS_TABLE             = var.dynamodb_users_table
+      DYNAMODB_URLS_TABLE              = var.dynamodb_urls_table
+      JWT_SECRET_ARN                   = var.jwt_secret_arn
+      JwtSettings__Issuer              = "url-shortener-api"
+      JwtSettings__Audience            = "url-shortener-client"
+      JwtSettings__ExpirationInMinutes = "60"
+      AllowedOrigins                   = var.allowed_origins
+      BaseUrl                          = var.base_url
       # X-Ray
-      AWS_XRAY_DAEMON_ADDRESS                = var.enable_xray ? "127.0.0.1:2000" : ""
-      AWS_XRAY_CONTEXT_MISSING               = "LOG_ERROR"
+      AWS_XRAY_DAEMON_ADDRESS  = var.enable_xray ? "127.0.0.1:2000" : ""
+      AWS_XRAY_CONTEXT_MISSING = "LOG_ERROR"
     }
   }
 
@@ -39,9 +40,9 @@ resource "aws_lambda_function" "api" {
 
   # Logging configuration
   logging_config {
-    log_format = "JSON"
-    log_group  = aws_cloudwatch_log_group.lambda.name
-    system_log_level = var.environment == "prod" ? "WARN" : "INFO"
+    log_format            = "JSON"
+    log_group             = aws_cloudwatch_log_group.lambda.name
+    system_log_level      = var.environment == "prod" ? "WARN" : "INFO"
     application_log_level = "DEBUG"
   }
 
@@ -57,9 +58,7 @@ resource "aws_lambda_function" "api" {
   # }
 
   depends_on = [
-    aws_cloudwatch_log_group.lambda,
-    aws_iam_role_policy.lambda_dynamodb,
-    aws_iam_role_policy.lambda_secrets
+    aws_cloudwatch_log_group.lambda
   ]
 }
 

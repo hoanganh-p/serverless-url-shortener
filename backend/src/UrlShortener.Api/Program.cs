@@ -1,4 +1,5 @@
 using Amazon.Lambda.AspNetCoreServer.Hosting;
+using Amazon.Lambda.AspNetCoreServer;
 using Amazon.SecretsManager;
 using Amazon.SecretsManager.Model;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -135,6 +136,34 @@ builder.Services.AddHealthChecks();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    // Partition by client IP from X-Forwarded-For (set by API Gateway/ALB)
+    // Falls back to RemoteIpAddress for local dev
+    Func<HttpContext, string> getClientIp = context =>
+        context.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
+        ?? context.Connection.RemoteIpAddress?.ToString()
+        ?? "unknown";
+
+    options.AddPolicy("auth", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            getClientIp(context),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+    options.AddPolicy("url-create", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            getClientIp(context),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
     options.AddFixedWindowLimiter("fixed", policy =>
     {
         policy.PermitLimit = 100;
@@ -191,23 +220,11 @@ app.MapHealthChecks("/health");
 
 app.MapGet("/", () => "URL Shortener API Running");
 
-app.MapGet("/{code}", async (string code, IUrlService urlService, ILogger<Program> logger, UrlShortenerMetrics metrics) =>
-{
-    logger.LogInformation("Redirect request received for code: {Code}", code);
-
-    var data = await urlService.GetAsync(code);
-    if (data == null)
-    {
-        return Results.NotFound();
-    }
-
-    await urlService.IncrementClicksAsync(code);
-    metrics.RecordRedirect();
-    return Results.Redirect(data.OriginalUrl);
-})
-.RequireRateLimiting("fixed");
-
 app.Run();
+
+public partial class Program
+{
+}
 
 // Lambda entry point for container image
 public class LambdaEntryPoint : APIGatewayHttpApiV2ProxyFunction
@@ -233,28 +250,47 @@ public class Startup
     }
 }
 
-// Simple metrics class for custom CloudWatch metrics
+// Custom CloudWatch metrics using Embedded Metric Format (EMF)
+// CloudWatch automatically extracts metrics from structured logs
 public class UrlShortenerMetrics
 {
     private readonly ILogger<UrlShortenerMetrics> _logger;
+    private readonly string _environment;
 
-    public UrlShortenerMetrics(ILogger<UrlShortenerMetrics> logger)
+    public UrlShortenerMetrics(ILogger<UrlShortenerMetrics> logger, IConfiguration configuration)
     {
         _logger = logger;
+        _environment = configuration["ASPNETCORE_ENVIRONMENT"] ?? "Development";
     }
 
-    public void RecordUrlCreated()
+    private void EmitMetric(string metricName, int value = 1, string unit = "Count")
     {
-        _logger.LogInformation("METRIC UrlsCreated 1 Count");
+        var emf = new
+        {
+            _aws = new
+            {
+                Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                CloudWatchMetrics = new[]
+                {
+                    new
+                    {
+                        Namespace = "UrlShortener",
+                        Dimensions = new[] { new[] { "Environment" } },
+                        Metrics = new[]
+                        {
+                            new { Name = metricName, Unit = unit }
+                        }
+                    }
+                }
+            },
+            Environment = _environment,
+            [metricName] = value
+        };
+
+        _logger.LogInformation(System.Text.Json.JsonSerializer.Serialize(emf));
     }
 
-    public void RecordRedirect()
-    {
-        _logger.LogInformation("METRIC Redirects 1 Count");
-    }
-
-    public void RecordCreationError()
-    {
-        _logger.LogInformation("METRIC UrlCreationErrors 1 Count");
-    }
+    public void RecordUrlCreated() => EmitMetric("UrlsCreated");
+    public void RecordRedirect() => EmitMetric("Redirects");
+    public void RecordCreationError() => EmitMetric("UrlCreationErrors");
 }

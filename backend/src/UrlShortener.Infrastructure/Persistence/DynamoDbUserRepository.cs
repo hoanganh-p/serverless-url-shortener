@@ -17,14 +17,34 @@ public class DynamoDbUserRepository : IUserRepository
 
     public async Task<User?> GetByUsernameAsync(string username)
     {
-        var search = _db.ScanAsync<UserItem>(
-            new[]
+        var search = _db.QueryAsync<UserItem>(
+            username,
+            new QueryConfig
             {
-                new ScanCondition(nameof(UserItem.Username), ScanOperator.Equal, username)
-            },
-            new DynamoDBOperationConfig { OverrideTableName = UserItem.TableName });
+                OverrideTableName = UserItem.TableName,
+                IndexName = "UsernameIndex",
+                ConsistentRead = false
+            });
 
-        var users = await search.GetNextSetAsync();
+        var users = await search.GetRemainingAsync();
+        return users.FirstOrDefault()?.ToDomain();
+    }
+
+    public async Task<User?> GetByEmailAsync(string email)
+    {
+        // Note: In production, add a GSI on Email for efficient queries
+        // For now, use scan with filter (acceptable for low user counts)
+        var scanConfig = new ScanConfig
+        {
+            OverrideTableName = UserItem.TableName,
+            AttributesToGet = new List<string> { "UserId", "Username", "PasswordHash", "Email", "Role", "CreatedAt", "IsActive" }
+        };
+
+        var filter = new ScanFilter("Email", ScanOperator.Equal, email);
+        var search = _db.FromScanAsync<UserItem>(scanConfig);
+        search = _db.FromScanAsync<UserItem>(scanConfig, filter);
+
+        var users = await search.GetRemainingAsync();
         return users.FirstOrDefault()?.ToDomain();
     }
 

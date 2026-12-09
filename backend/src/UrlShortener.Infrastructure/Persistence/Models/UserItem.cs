@@ -5,11 +5,10 @@ namespace UrlShortener.Infrastructure.Persistence.Models;
 public class UserItem
 {
     public static string TableName { get; set; } = "Users";
-{
     [DynamoDBHashKey]
     public string UserId { get; set; } = string.Empty;
 
-    [DynamoDBProperty]
+    [DynamoDBGlobalSecondaryIndexHashKey("UsernameIndex")]
     public string Username { get; set; } = string.Empty;
 
     [DynamoDBProperty]

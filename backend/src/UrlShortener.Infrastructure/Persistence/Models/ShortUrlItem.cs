@@ -5,14 +5,13 @@ namespace UrlShortener.Infrastructure.Persistence.Models;
 public class ShortUrlItem
 {
     public static string TableName { get; set; } = "Urls";
-{
     [DynamoDBHashKey]
     public string ShortCode { get; set; } = string.Empty;
 
     [DynamoDBProperty]
     public string OriginalUrl { get; set; } = string.Empty;
 
-    [DynamoDBProperty]
+    [DynamoDBGlobalSecondaryIndexHashKey("UserIdIndex")]
     public string? UserId { get; set; }
 
     [DynamoDBProperty]

@@ -1,8 +1,8 @@
-// const AWS_API_URL = 'https://dr69b524xb.execute-api.ap-southeast-1.amazonaws.com/prod';
-const AWS_API_URL = 'https://d2s5r61an6mtu1.cloudfront.net'; 
-export const API_BASE = process.env.NODE_ENV === 'production' 
-  ? AWS_API_URL 
-  : "https://localhost:7241";
+export const API_BASE =
+  process.env.REACT_APP_API_URL ||
+  (process.env.NODE_ENV === 'production'
+    ? window.location.origin
+    : 'http://localhost:5000');
 
 // Helper function to create headers containing token
 const getHeaders = (token, hasBody = true) => {

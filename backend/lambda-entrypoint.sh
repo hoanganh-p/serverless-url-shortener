@@ -3,16 +3,6 @@
 
 set -euo pipefail
 
-# Enable X-Ray if configured
-if [ -n "${AWS_XRAY_DAEMON_ADDRESS:-}" ]; then
-    echo "Starting X-Ray daemon..."
-    # Start X-Ray daemon in background
-    /usr/bin/xray -o -b "${AWS_XRAY_DAEMON_ADDRESS}" &
-    XRAY_PID=$!
-    # Trap to kill X-Ray daemon on exit
-    trap "kill $XRAY_PID 2>/dev/null || true" EXIT
-fi
-
 # Use AWS Lambda Runtime Interface Emulator (RIE) for local testing
 # In actual Lambda, the runtime provides this automatically
 if [ -n "${AWS_LAMBDA_RUNTIME_API:-}" ]; then
