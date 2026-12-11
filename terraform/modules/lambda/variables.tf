@@ -52,16 +52,6 @@ variable "dynamodb_urls_table" {
   description = "URLs DynamoDB table name"
 }
 
-variable "dynamodb_users_table_arn" {
-  type        = string
-  description = "Users DynamoDB table ARN"
-}
-
-variable "dynamodb_urls_table_arn" {
-  type        = string
-  description = "URLs DynamoDB table ARN"
-}
-
 variable "jwt_secret_arn" {
   type        = string
   description = "JWT secret ARN in Secrets Manager"

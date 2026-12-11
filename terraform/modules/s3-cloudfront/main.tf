@@ -50,6 +50,7 @@ resource "aws_cloudfront_origin_access_control" "frontend" {
 # CloudFront Distribution
 resource "aws_cloudfront_distribution" "frontend" {
   enabled             = true
+  web_acl_id          = var.web_acl_arn != "" ? var.web_acl_arn : null
   is_ipv6_enabled     = true
   comment             = "URL Shortener Frontend - ${var.environment}"
   default_root_object = "index.html"
@@ -134,14 +135,14 @@ resource "aws_cloudfront_distribution" "frontend" {
 
   # Viewer Certificate
   viewer_certificate {
-    cloudfront_default_certificate = var.domain_name == ""
-    acm_certificate_arn            = var.domain_name != "" ? var.certificate_arn : null
+    cloudfront_default_certificate = var.frontend_domain_name == "" || var.certificate_arn == ""
+    acm_certificate_arn            = var.frontend_domain_name != "" && var.certificate_arn != "" ? var.certificate_arn : null
     ssl_support_method             = "sni-only"
     minimum_protocol_version       = "TLSv1.2_2021"
   }
 
   # Custom Domain (optional)
-  aliases = var.domain_name != "" ? [var.domain_name] : []
+  aliases = var.frontend_domain_name != "" && var.certificate_arn != "" ? [var.frontend_domain_name] : []
 
   tags = var.tags
 }
@@ -170,10 +171,10 @@ resource "aws_s3_bucket_policy" "frontend" {
 
 # Route53 Record for Custom Domain (optional)
 resource "aws_route53_record" "frontend_custom" {
-  count = var.domain_name != "" && var.hosted_zone_id != "" ? 1 : 0
+  count = var.frontend_domain_name != "" && var.certificate_arn != "" && var.hosted_zone_id != "" ? 1 : 0
 
   zone_id = var.hosted_zone_id
-  name    = var.domain_name
+  name    = var.frontend_domain_name
   type    = "A"
 
   alias {
@@ -237,6 +238,6 @@ output "distribution_url" {
 }
 
 output "custom_domain_url" {
-  value       = var.domain_name != "" ? "https://${var.domain_name}" : ""
+  value       = var.frontend_domain_name != "" ? "https://${var.frontend_domain_name}" : ""
   description = "Custom domain URL if configured"
 }

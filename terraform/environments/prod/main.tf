@@ -1,12 +1,8 @@
-# ============================================================
-# Production Environment Configuration
-# ============================================================
-
 terraform {
   backend "s3" {
     bucket         = "url-shortener-terraform-state"
     key            = "prod/terraform.tfstate"
-    region         = "ap-southeast-1"
+    region         = "us-east-1"
     dynamodb_table = "terraform-locks"
     encrypt        = true
   }
@@ -48,9 +44,12 @@ module "url_shortener" {
   frontend_build_path = "../frontend/build"
 
   # Use AWS-provided endpoints for a disposable demo deployment.
-  domain_name     = var.domain_name
-  hosted_zone_id  = var.hosted_zone_id
-  certificate_arn = var.certificate_arn
+  route53_zone_name    = var.route53_zone_name
+  frontend_domain_name = var.frontend_domain_name
+  api_domain_name      = var.api_domain_name
+  enable_waf           = var.enable_waf
+  waf_rate_limit       = var.waf_rate_limit
+  allowed_origins      = var.frontend_domain_name != "" ? "https://${var.frontend_domain_name}" : "*"
 
   # Lambda image (will be set by CI/CD)
   lambda_image_uri = var.lambda_image_uri

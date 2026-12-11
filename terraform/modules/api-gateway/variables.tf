@@ -19,14 +19,14 @@ variable "tags" {
   default     = {}
 }
 
-variable "lambda_alias_arn" {
-  type        = string
-  description = "Qualified ARN for the live Lambda alias"
+variable "lambda_alias_arns" {
+  type        = map(string)
+  description = "Qualified ARNs for the live Lambda aliases by function group"
 }
 
-variable "domain_name" {
+variable "api_domain_name" {
   type        = string
-  description = "Custom domain name"
+  description = "API custom domain name"
   default     = ""
 }
 

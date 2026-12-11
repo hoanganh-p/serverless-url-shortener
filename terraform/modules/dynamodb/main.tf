@@ -1,7 +1,3 @@
-# ============================================================
-# DynamoDB Module - Separate tables with access-pattern GSIs
-# ============================================================
-
 # Users Table
 resource "aws_dynamodb_table" "users" {
   name                        = "${var.name_prefix}-users"

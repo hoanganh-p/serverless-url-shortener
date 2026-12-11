@@ -34,21 +34,27 @@ variable "price_class" {
   }
 }
 
-variable "domain_name" {
+variable "frontend_domain_name" {
   type        = string
-  description = "Custom domain name"
+  description = "Frontend custom domain name"
   default     = ""
 }
 
 variable "certificate_arn" {
   type        = string
-  description = "ACM certificate ARN (us-east-1)"
+  description = "ACM certificate ARN in us-east-1"
   default     = ""
 }
 
 variable "hosted_zone_id" {
   type        = string
   description = "Route53 hosted zone ID"
+  default     = ""
+}
+
+variable "web_acl_arn" {
+  type        = string
+  description = "CloudFront WAF Web ACL ARN"
   default     = ""
 }
 

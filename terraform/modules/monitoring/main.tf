@@ -16,23 +16,6 @@ resource "aws_sns_topic_subscription" "email" {
   endpoint  = var.alert_email
 }
 
-# CloudFront publishes its metrics in us-east-1, so its alarms use an SNS
-# topic in that region as well.
-resource "aws_sns_topic" "cloudfront_alerts" {
-  provider = aws.us_east_1
-  count    = var.alert_email != "" ? 1 : 0
-  name     = "${var.name_prefix}-cloudfront-alerts"
-  tags     = var.tags
-}
-
-resource "aws_sns_topic_subscription" "cloudfront_email" {
-  provider  = aws.us_east_1
-  count     = var.alert_email != "" ? 1 : 0
-  topic_arn = aws_sns_topic.cloudfront_alerts[0].arn
-  protocol  = "email"
-  endpoint  = var.alert_email
-}
-
 # CloudWatch Log Groups (additional to Lambda/API Gateway)
 resource "aws_cloudwatch_log_group" "dynamodb" {
   name              = "/aws/dynamodb/${var.name_prefix}"
@@ -46,7 +29,9 @@ resource "aws_cloudwatch_log_group" "dynamodb" {
 
 # Lambda Alarms
 resource "aws_cloudwatch_metric_alarm" "lambda_errors" {
-  alarm_name          = "${var.name_prefix}-lambda-errors"
+  for_each = var.lambda_function_names
+
+  alarm_name          = "${var.name_prefix}-${each.key}-lambda-errors"
   alarm_description   = "Lambda function errors > 5 in 5 minutes"
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 1
@@ -59,14 +44,16 @@ resource "aws_cloudwatch_metric_alarm" "lambda_errors" {
   alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
 
   dimensions = {
-    FunctionName = var.lambda_function_name
+    FunctionName = each.value
   }
 
   tags = var.tags
 }
 
 resource "aws_cloudwatch_metric_alarm" "lambda_duration" {
-  alarm_name          = "${var.name_prefix}-lambda-duration"
+  for_each = var.lambda_function_names
+
+  alarm_name          = "${var.name_prefix}-${each.key}-lambda-duration"
   alarm_description   = "Lambda p99 duration > 10 seconds"
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 2
@@ -79,14 +66,16 @@ resource "aws_cloudwatch_metric_alarm" "lambda_duration" {
   alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
 
   dimensions = {
-    FunctionName = var.lambda_function_name
+    FunctionName = each.value
   }
 
   tags = var.tags
 }
 
 resource "aws_cloudwatch_metric_alarm" "lambda_throttles" {
-  alarm_name          = "${var.name_prefix}-lambda-throttles"
+  for_each = var.lambda_function_names
+
+  alarm_name          = "${var.name_prefix}-${each.key}-lambda-throttles"
   alarm_description   = "Lambda throttles > 0"
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 1
@@ -99,7 +88,7 @@ resource "aws_cloudwatch_metric_alarm" "lambda_throttles" {
   alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
 
   dimensions = {
-    FunctionName = var.lambda_function_name
+    FunctionName = each.value
   }
 
   tags = var.tags
@@ -110,16 +99,63 @@ resource "aws_cloudwatch_metric_alarm" "lambda_invocations" {
   alarm_description   = "No Lambda invocations for 15 minutes (possible outage)"
   comparison_operator = "LessThanOrEqualToThreshold"
   evaluation_periods  = 3
-  metric_name         = "Invocations"
-  namespace           = "AWS/Lambda"
-  period              = 300
-  statistic           = "Sum"
   threshold           = 0
   treat_missing_data  = "breaching"
   alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
 
-  dimensions = {
-    FunctionName = var.lambda_function_name
+  metric_query {
+    id          = "auth"
+    return_data = false
+
+    metric {
+      metric_name = "Invocations"
+      namespace   = "AWS/Lambda"
+      period      = 300
+      stat        = "Sum"
+
+      dimensions = {
+        FunctionName = var.lambda_function_names["auth"]
+      }
+    }
+  }
+
+  metric_query {
+    id          = "urlmanagement"
+    return_data = false
+
+    metric {
+      metric_name = "Invocations"
+      namespace   = "AWS/Lambda"
+      period      = 300
+      stat        = "Sum"
+
+      dimensions = {
+        FunctionName = var.lambda_function_names["url-management"]
+      }
+    }
+  }
+
+  metric_query {
+    id          = "redirect"
+    return_data = false
+
+    metric {
+      metric_name = "Invocations"
+      namespace   = "AWS/Lambda"
+      period      = 300
+      stat        = "Sum"
+
+      dimensions = {
+        FunctionName = var.lambda_function_names["redirect"]
+      }
+    }
+  }
+
+  metric_query {
+    id          = "total"
+    expression  = "auth+urlmanagement+redirect"
+    label       = "Total Invocations"
+    return_data = true
   }
 
   tags = var.tags
@@ -249,7 +285,6 @@ resource "aws_cloudwatch_metric_alarm" "dynamodb_users_consumed_rcu" {
 
 # CloudFront Alarms
 resource "aws_cloudwatch_metric_alarm" "cloudfront_4xx" {
-  provider            = aws.us_east_1
   alarm_name          = "${var.name_prefix}-cloudfront-4xx"
   alarm_description   = "CloudFront 4xx error rate > 5%"
   comparison_operator = "GreaterThanThreshold"
@@ -260,7 +295,7 @@ resource "aws_cloudwatch_metric_alarm" "cloudfront_4xx" {
   statistic           = "Average"
   threshold           = 5
   treat_missing_data  = "notBreaching"
-  alarm_actions       = var.alert_email != "" ? [aws_sns_topic.cloudfront_alerts[0].arn] : []
+  alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
 
   dimensions = {
     DistributionId = var.cloudfront_distribution_id
@@ -271,7 +306,6 @@ resource "aws_cloudwatch_metric_alarm" "cloudfront_4xx" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "cloudfront_5xx" {
-  provider            = aws.us_east_1
   alarm_name          = "${var.name_prefix}-cloudfront-5xx"
   alarm_description   = "CloudFront 5xx error rate > 1%"
   comparison_operator = "GreaterThanThreshold"
@@ -282,7 +316,7 @@ resource "aws_cloudwatch_metric_alarm" "cloudfront_5xx" {
   statistic           = "Average"
   threshold           = 1
   treat_missing_data  = "notBreaching"
-  alarm_actions       = var.alert_email != "" ? [aws_sns_topic.cloudfront_alerts[0].arn] : []
+  alarm_actions       = var.alert_email != "" ? [aws_sns_topic.alerts[0].arn] : []
 
   dimensions = {
     DistributionId = var.cloudfront_distribution_id
@@ -313,13 +347,15 @@ resource "aws_cloudwatch_dashboard" "main" {
           stacked = false
           period  = 300
           region  = data.aws_region.current.name
-          metrics = [
-            ["AWS/Lambda", "Invocations", "FunctionName", var.lambda_function_name, { stat : "Sum", label : "Invocations" }],
-            ["AWS/Lambda", "Errors", "FunctionName", var.lambda_function_name, { stat : "Sum", label : "Errors", color : "#FF0000" }],
-            ["AWS/Lambda", "Duration", "FunctionName", var.lambda_function_name, { stat : "Average", label : "Avg Duration (ms)", yAxis : "right" }],
-            ["AWS/Lambda", "Duration", "FunctionName", var.lambda_function_name, { stat : "p99", label : "P99 Duration (ms)", yAxis : "right" }],
-            ["AWS/Lambda", "Throttles", "FunctionName", var.lambda_function_name, { stat : "Sum", label : "Throttles", color : "#FFA500" }]
-          ]
+          metrics = flatten([
+            for group, function_name in var.lambda_function_names : [
+              ["AWS/Lambda", "Invocations", "FunctionName", function_name, { stat : "Sum", label : "${group} Invocations" }],
+              ["AWS/Lambda", "Errors", "FunctionName", function_name, { stat : "Sum", label : "${group} Errors", color : "#FF0000" }],
+              ["AWS/Lambda", "Duration", "FunctionName", function_name, { stat : "Average", label : "${group} Avg Duration (ms)", yAxis : "right" }],
+              ["AWS/Lambda", "Duration", "FunctionName", function_name, { stat : "p99", label : "${group} P99 Duration (ms)", yAxis : "right" }],
+              ["AWS/Lambda", "Throttles", "FunctionName", function_name, { stat : "Sum", label : "${group} Throttles", color : "#FFA500" }]
+            ]
+          ])
         }
       },
       {
@@ -334,10 +370,12 @@ resource "aws_cloudwatch_dashboard" "main" {
           stacked = false
           period  = 300
           region  = data.aws_region.current.name
-          metrics = [
-            ["AWS/Lambda", "ConcurrentExecutions", "FunctionName", var.lambda_function_name, { stat : "Maximum", label : "Concurrent Executions" }],
-            ["AWS/Lambda", "UnreservedConcurrentExecutions", "FunctionName", var.lambda_function_name, { stat : "Maximum", label : "Unreserved Concurrent" }]
-          ]
+          metrics = flatten([
+            for group, function_name in var.lambda_function_names : [
+              ["AWS/Lambda", "ConcurrentExecutions", "FunctionName", function_name, { stat : "Maximum", label : "${group} Concurrent Executions" }],
+              ["AWS/Lambda", "UnreservedConcurrentExecutions", "FunctionName", function_name, { stat : "Maximum", label : "${group} Unreserved Concurrent" }]
+            ]
+          ])
         }
       },
 
@@ -522,9 +560,4 @@ output "dashboard_name" {
 output "sns_topic_arn" {
   value       = var.alert_email != "" ? aws_sns_topic.alerts[0].arn : ""
   description = "SNS topic ARN for alarms"
-}
-
-output "cloudfront_alerts_topic_arn" {
-  value       = var.alert_email != "" ? aws_sns_topic.cloudfront_alerts[0].arn : ""
-  description = "SNS topic ARN for CloudFront alarms in us-east-1"
 }

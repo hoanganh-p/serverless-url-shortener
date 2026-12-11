@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for the application resources"
   type        = string
-  default     = "ap-southeast-1"
+  default     = "us-east-1"
 }
 
 variable "lambda_image_uri" {
@@ -16,20 +16,32 @@ variable "alert_email" {
   default     = ""
 }
 
-variable "domain_name" {
-  description = "Optional custom domain name"
+variable "route53_zone_name" {
+  description = "Route 53 hosted zone name"
   type        = string
   default     = ""
 }
 
-variable "hosted_zone_id" {
-  description = "Route 53 hosted zone ID for the custom domain"
+variable "frontend_domain_name" {
+  description = "Frontend custom domain name"
   type        = string
   default     = ""
 }
 
-variable "certificate_arn" {
-  description = "ACM certificate ARN in us-east-1 for the custom domain"
+variable "api_domain_name" {
+  description = "API custom domain name"
   type        = string
   default     = ""
+}
+
+variable "enable_waf" {
+  description = "Enable WAF managed rules"
+  type        = bool
+  default     = true
+}
+
+variable "waf_rate_limit" {
+  description = "Maximum requests per five-minute period per IP"
+  type        = number
+  default     = 2000
 }

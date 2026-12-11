@@ -1,15 +1,11 @@
-# ============================================================
-# Root Module Outputs
-# ============================================================
-
 output "api_endpoint" {
   value       = module.api_gateway.api_endpoint
   description = "Default API Gateway endpoint"
 }
 
 output "api_base_url" {
-  value       = module.api_gateway.api_base_url
-  description = "API base URL"
+  value       = module.api_gateway.custom_domain_url != "" ? module.api_gateway.custom_domain_url : module.api_gateway.api_base_url
+  description = "Public API base URL"
 }
 
 output "custom_api_url" {
@@ -18,8 +14,8 @@ output "custom_api_url" {
 }
 
 output "frontend_url" {
-  value       = module.frontend.distribution_url
-  description = "CloudFront distribution URL for frontend"
+  value       = module.frontend.custom_domain_url != "" ? module.frontend.custom_domain_url : module.frontend.distribution_url
+  description = "Public frontend URL"
 }
 
 output "custom_frontend_url" {
@@ -27,14 +23,14 @@ output "custom_frontend_url" {
   description = "Custom domain frontend URL"
 }
 
-output "lambda_function_name" {
-  value       = module.lambda.function_name
-  description = "Lambda function name"
+output "lambda_function_names" {
+  value       = module.lambda.function_names
+  description = "Lambda function names by function group"
 }
 
-output "lambda_function_arn" {
-  value       = module.lambda.function_arn
-  description = "Lambda function ARN"
+output "lambda_function_arns" {
+  value       = module.lambda.function_arns
+  description = "Lambda function ARNs by function group"
 }
 
 output "dynamodb_users_table" {
@@ -65,4 +61,14 @@ output "monitoring_dashboard" {
 output "sns_topic_arn" {
   value       = module.monitoring.sns_topic_arn
   description = "SNS topic ARN for alarms"
+}
+
+output "cloudfront_web_acl_arn" {
+  value       = module.waf.cloudfront_web_acl_arn
+  description = "CloudFront WAF Web ACL ARN"
+}
+
+output "api_web_acl_arn" {
+  value       = module.waf.api_web_acl_arn
+  description = "API Gateway WAF Web ACL ARN"
 }

@@ -10,6 +10,7 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
       - ASPNETCORE_URLS=http://+:8080
+      - FUNCTION_GROUP=all
       - AllowedOrigins=http://localhost:3000
       - BaseUrl=http://localhost:5000
       # JWT Secret (use strong secret in production, stored in AWS Secrets Manager)

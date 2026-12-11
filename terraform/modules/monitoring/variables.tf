@@ -19,9 +19,9 @@ variable "tags" {
   default     = {}
 }
 
-variable "lambda_function_name" {
-  type        = string
-  description = "Lambda function name"
+variable "lambda_function_names" {
+  type        = map(string)
+  description = "Lambda function names by function group"
 }
 
 variable "api_gateway_id" {

@@ -1,7 +1,3 @@
-# ============================================================
-# IAM Module - Lambda Execution Role, Policies, Secrets Manager
-# ============================================================
-
 # Lambda Execution Role
 resource "aws_iam_role" "lambda" {
   name = "${var.name_prefix}-lambda-role"
@@ -35,7 +31,10 @@ resource "aws_iam_role_policy" "lambda_basic" {
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${var.name_prefix}-api:*"
+        Resource = [
+          for function_group in ["auth", "url-management", "redirect"] :
+          "arn:aws:logs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${var.name_prefix}-${function_group}:*"
+        ]
       },
       {
         Effect = "Allow"

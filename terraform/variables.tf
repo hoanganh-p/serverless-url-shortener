@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for resources"
   type        = string
-  default     = "ap-southeast-1"
+  default     = "us-east-1"
 }
 
 variable "environment" {
@@ -19,20 +19,20 @@ variable "project_name" {
   default     = "url-shortener"
 }
 
-variable "domain_name" {
-  description = "Custom domain name (optional, set to enable custom domain)"
+variable "route53_zone_name" {
+  description = "Route 53 hosted zone name, for example example.com"
   type        = string
   default     = ""
 }
 
-variable "hosted_zone_id" {
-  description = "Route53 hosted zone ID for custom domain"
+variable "frontend_domain_name" {
+  description = "Frontend custom domain name"
   type        = string
   default     = ""
 }
 
-variable "certificate_arn" {
-  description = "ACM certificate ARN (us-east-1) for custom domain"
+variable "api_domain_name" {
+  description = "API custom domain name"
   type        = string
   default     = ""
 }
@@ -93,6 +93,18 @@ variable "enable_xray" {
   description = "Enable X-Ray tracing"
   type        = bool
   default     = true
+}
+
+variable "enable_waf" {
+  description = "Enable WAF managed rules for CloudFront and API Gateway"
+  type        = bool
+  default     = true
+}
+
+variable "waf_rate_limit" {
+  description = "Maximum requests per five-minute period per IP"
+  type        = number
+  default     = 2000
 }
 
 variable "allowed_origins" {
