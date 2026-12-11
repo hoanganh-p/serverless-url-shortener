@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="${1:-all}"
 
 require_command() {
@@ -55,9 +55,30 @@ validate_terraform() {
 
 validate_shell_scripts() {
   require_command bash
-  bash -n "$ROOT_DIR"/scripts/*.sh \
+  bash -n "$ROOT_DIR"/scripts/aws/*.sh \
+    "$ROOT_DIR"/scripts/migration/*.sh \
+    "$ROOT_DIR"/scripts/validation/*.sh \
+    "$ROOT_DIR"/scripts/smoke-test.sh \
     "$ROOT_DIR/localstack-init/init-dynamodb.sh" \
     "$ROOT_DIR/backend/lambda-entrypoint.sh"
+
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck "$ROOT_DIR"/scripts/aws/*.sh \
+      "$ROOT_DIR"/scripts/migration/*.sh \
+      "$ROOT_DIR"/scripts/validation/*.sh \
+      "$ROOT_DIR"/scripts/smoke-test.sh \
+      "$ROOT_DIR/localstack-init/init-dynamodb.sh" \
+      "$ROOT_DIR/backend/lambda-entrypoint.sh"
+  fi
+
+  if command -v shfmt >/dev/null 2>&1; then
+    shfmt -d "$ROOT_DIR"/scripts/aws/*.sh \
+      "$ROOT_DIR"/scripts/migration/*.sh \
+      "$ROOT_DIR"/scripts/validation/*.sh \
+      "$ROOT_DIR"/scripts/smoke-test.sh \
+      "$ROOT_DIR/localstack-init/init-dynamodb.sh" \
+      "$ROOT_DIR/backend/lambda-entrypoint.sh"
+  fi
 }
 
 case "$MODE" in

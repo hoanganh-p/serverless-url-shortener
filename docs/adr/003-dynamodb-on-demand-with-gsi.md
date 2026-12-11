@@ -5,7 +5,7 @@ Accepted
 
 ## Context
 URL Shortener needs two access patterns:
-1. **Users table**: Lookup by `UserId` (PK), query by `Username` (unique), query by `Email` (unique)
+1. **Users table**: Lookup by `UserId` (PK), query by `Username` (unique)
 2. **URLs table**: Lookup by `ShortCode` (PK), query all URLs by `UserId`
 
 Options for billing:
@@ -17,36 +17,36 @@ Use **On-Demand billing** with **Global Secondary Indexes (GSIs)**.
 
 ## Consequences
 
-### Positive
+**Positive**
 - **Zero capacity planning**: Handles unpredictable traffic spikes (viral URLs)
 - **Pay for what you use**: Cost ~$1.25/million reads, $6.25/million writes
 - **GSIs for access patterns**:
   - `UsernameIndex` on Users: Query by username (login, registration check)
   - `UserIdIndex` on URLs: Query user's URLs (profile page)
-- **TTL support**: Auto-expire short URLs via `ExpiresAt` attribute
+- **TTL support**: Terraform provisions a configurable TTL attribute; the application can opt in before writing expiration timestamps
 - **Point-in-time recovery**: Enabled for prod (7-day free, then $0.10/GB/month)
 - **Server-side encryption**: AES-256 at rest (free)
 
-### Negative
+**Negative**
 - **Higher per-request cost**: ~2.5x provisioned at steady high throughput
 - **GSI cost**: Each GSI doubles write cost (write to base table + GSI)
 - **No reserved capacity**: Can't use Savings Plans for DynamoDB
 
 ## Data Model
 
-### Users Table
+**Users Table**
 | Attribute | Type | Purpose |
 |-----------|------|---------|
 | `UserId` (PK) | String | Partition key, UUID |
 | `Username` | String | GSI `UsernameIndex` hash key (unique) |
-| `Email` | String | Application-level uniqueness check |
+| `Email` | String | Stored account attribute; uniqueness check is application-level |
 | `PasswordHash` | String | Bcrypt hash |
 | `Role` | String | "User" / "Admin" |
 | `CreatedAt` | DateTime | ISO 8601 |
 | `IsActive` | Boolean | Soft delete |
 | `ExpiresAt` | Number | TTL epoch (optional) |
 
-### URLs Table
+**URLs Table**
 | Attribute | Type | Purpose |
 |-----------|------|---------|
 | `ShortCode` (PK) | String | 7-char base62, partition key |
@@ -68,15 +68,9 @@ Use **On-Demand billing** with **Global Secondary Indexes (GSIs)**.
 | Create URL | URLs | PK | `PutItem(condition: ShortCode not exists)` |
 | Increment clicks | URLs | PK | `UpdateItem(ADD TotalClicks :inc)` |
 
-## Cost at 1M Requests/Month
-| Operation | Count | Cost |
-|-----------|-------|------|
-| Reads (GetItem + Query) | 1.2M | ~$1.50 |
-| Writes (PutItem + UpdateItem) | 300K | ~$1.88 |
-| GSI writes (2 GSIs) | 600K | ~$3.75 |
-| **Total** | | **~$7.13/month** |
+## Cost considerations
 
-*Within Free Tier: 25GB reads + 25GB writes/month free for 12 months*
+The final DynamoDB charge depends on read/write request units, GSI replicated writes, storage, point-in-time recovery, and account Free Tier eligibility. Confirm estimates with the AWS Pricing Calculator for the project’s measured traffic instead of publishing a fixed long-term estimate.
 
 ## References
 - [DynamoDB On-Demand](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadWriteCapacityMode.html#HowItWorks.OnDemand)

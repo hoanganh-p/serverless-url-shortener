@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-AWS_REGION="${AWS_REGION:-ap-southeast-1}"
+AWS_REGION="${AWS_REGION:-us-east-1}"
 STATE_BUCKET="${STATE_BUCKET:-url-shortener-terraform-state}"
 LOCK_TABLE="${LOCK_TABLE:-terraform-locks}"
 PROJECT_NAME="${PROJECT_NAME:-url-shortener}"

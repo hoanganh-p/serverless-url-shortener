@@ -13,7 +13,7 @@ Use **Lambda Container Images** (10 GB max, ARM64/x86_64 support).
 
 ## Consequences
 
-### Positive
+**Positive**
 - **Local parity**: Exact same image runs locally (`docker run`) and in Lambda — eliminates "works on my machine"
 - **Layer caching**: Docker layer caching speeds up CI builds significantly
 - **Large dependencies**: 10 GB limit vs 250 MB (zipped) / 50 MB (direct) — no dependency trimming needed
@@ -21,7 +21,7 @@ Use **Lambda Container Images** (10 GB max, ARM64/x86_64 support).
 - **ECR integration**: Image scanning, lifecycle policies, cross-account sharing
 - **ARM64 ready**: Graviton2 support via `public.ecr.aws/lambda/dotnet:10-arm64`
 
-### Negative
+**Negative**
 - **Cold start**: Slightly larger image → marginally longer cold start (~100-200ms)
 - **ECR dependency**: Requires ECR repo, IAM permissions for `ecr:GetDownloadUrlForLayer`
 - **Build complexity**: Multi-stage Dockerfile needed for optimal size

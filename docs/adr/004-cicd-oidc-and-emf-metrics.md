@@ -10,12 +10,12 @@ Two infrastructure decisions:
 
 ## Decision 1: GitHub Actions → AWS via OIDC (No Static Credentials)
 
-### Approach
+**Approach**
 - GitHub Actions requests OIDC token from GitHub's IdP
 - AWS STS `AssumeRoleWithWebIdentity` exchanges token for temporary credentials
 - Role `GitHubActionsRole` in target AWS account trusts GitHub's OIDC provider
 
-### Consequences
+**Consequences**
 | Positive | Negative |
 |----------|----------|
 | No long-lived AWS keys in GitHub Secrets | Requires initial setup (OIDC provider + IAM role) |
@@ -23,7 +23,7 @@ Two infrastructure decisions:
 | Automatic rotation | Must configure `sub` claim for repo/branch scoping |
 | Audit trail via CloudTrail | |
 
-### Implementation
+**Implementation**
 ```yaml
 # .github/workflows/cd.yml
 permissions:
@@ -34,10 +34,10 @@ steps:
   - uses: aws-actions/configure-aws-credentials@v4
     with:
       role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsRole
-      aws-region: ap-southeast-1
+      aws-region: us-east-1
 ```
 
-### IAM Trust Policy (GitHubActionsRole)
+**IAM Trust Policy (GitHubActionsRole)**
 ```json
 {
   "Version": "2012-10-17",
@@ -46,8 +46,12 @@ steps:
     "Principal": {"Federated": "arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"},
     "Action": "sts:AssumeRoleWithWebIdentity",
     "Condition": {
-      "StringLike": {
-        "token.actions.githubusercontent.com:sub": "repo:hoanganh-p/serverless-url-shortener:*"
+      "StringEquals": {
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+        "token.actions.githubusercontent.com:sub": [
+          "repo:hoanganh-p/serverless-url-shortener:ref:refs/heads/main",
+          "repo:hoanganh-p/serverless-url-shortener:environment:production"
+        ]
       }
     }
   }]
@@ -58,10 +62,10 @@ steps:
 
 ## Decision 2: Embedded Metric Format (EMF) for Custom Metrics
 
-### Approach
+**Approach**
 Emit structured JSON logs from Lambda; CloudWatch automatically extracts metrics.
 
-### Consequences
+**Consequences**
 | Positive | Negative |
 |----------|----------|
 | **Zero API calls** — no `PutMetricData` latency/cost | Requires CloudWatch Logs ingestion (already enabled) |
@@ -70,7 +74,7 @@ Emit structured JSON logs from Lambda; CloudWatch automatically extracts metrics
 | **High cardinality safe** — dimensions from log fields | Not queryable via PromQL (use CloudWatch Insights) |
 | **Works with X-Ray** — correlates traces + metrics | |
 
-### EMF Structure (from `UrlShortenerMetrics.cs`)
+**EMF Structure (from `UrlShortenerMetrics.cs`)**
 ```json
 {
   "_aws": {
@@ -86,12 +90,12 @@ Emit structured JSON logs from Lambda; CloudWatch automatically extracts metrics
 }
 ```
 
-### Dashboard Query
+**Dashboard Query**
 ```json
 ["UrlShortener", "Redirects", "Environment", "prod", {"stat": "Sum"}]
 ```
 
-### Alternatives Considered
+**Alternatives Considered**
 | Option | Rejected Because |
 |--------|------------------|
 | `PutMetricData` SDK calls | Adds latency, needs `cloudwatch:PutMetricData` permission, costs $0.30/million metrics |
@@ -99,7 +103,7 @@ Emit structured JSON logs from Lambda; CloudWatch automatically extracts metrics
 | Prometheus + Grafana | Extra infrastructure, not serverless-native |
 | OpenTelemetry Collector | Sidecar adds complexity/cost for simple use case |
 
-### References
+**References**
 - [EMF Documentation](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Embedded_Metric_Format.html)
 - [EMF for .NET](https://github.com/aws/aws-embedded-metrics-dotnet)
 - [GitHub Actions OIDC](https://docs.github.com/en/actions/deployment/security-hardening-your-deployments/about-security-hardening-with-openid-connect)

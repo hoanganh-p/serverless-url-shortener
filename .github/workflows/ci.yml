@@ -36,7 +36,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Validate backend
-        run: ./scripts/validate.sh backend
+        run: ./scripts/validation/validate.sh backend
 
       - name: Upload test results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -61,6 +61,16 @@ jobs:
           tags: url-shortener-api:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Scan Lambda container image
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.57.1 image \
+            --exit-code 1 \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            url-shortener-api:ci
 
   backend-integration-tests:
     name: Backend Integration Tests (API + DynamoDB)
@@ -122,7 +132,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Validate frontend
-        run: ./scripts/validate.sh frontend
+        run: ./scripts/validation/validate.sh frontend
 
       - name: Upload frontend coverage
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -147,7 +157,13 @@ jobs:
           terraform_version: '1.9.0'
 
       - name: Validate Terraform
-        run: ./scripts/validate.sh terraform
+        run: ./scripts/validation/validate.sh terraform
+
+      - name: Install Terraform security scanner
+        run: pip install --disable-pip-version-check --no-cache-dir checkov==3.2.474
+
+      - name: Scan Terraform for security issues
+        run: checkov -d terraform --quiet --compact
 
   shell-script-checks:
     name: Shell Script Syntax
@@ -158,4 +174,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Validate shell scripts
-        run: ./scripts/validate.sh scripts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck shfmt
+          ./scripts/validation/validate.sh scripts

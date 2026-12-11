@@ -11,9 +11,11 @@ on:
     branches: [main]
 
 env:
-  AWS_REGION: ap-southeast-1
+  AWS_REGION: us-east-1
   ECR_REPOSITORY: url-shortener-api
   TERRAFORM_VERSION: 1.9.0
+  ENABLE_WAF: "true"
+  WAF_RATE_LIMIT: "2000"
 
 permissions:
   contents: read
@@ -42,6 +44,11 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsRole
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run deployment preflight
+        run: ./scripts/aws/preflight.sh
+        env:
+          EXPECTED_AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
 
       - name: Login to Amazon ECR
         id: login-ecr
@@ -114,6 +121,11 @@ jobs:
         env:
           TF_VAR_aws_region: ${{ env.AWS_REGION }}
           TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+          TF_VAR_route53_zone_name: ${{ vars.ROUTE53_ZONE_NAME }}
+          TF_VAR_frontend_domain_name: ${{ vars.FRONTEND_DOMAIN_NAME }}
+          TF_VAR_api_domain_name: ${{ vars.API_DOMAIN_NAME }}
+          TF_VAR_enable_waf: ${{ env.ENABLE_WAF }}
+          TF_VAR_waf_rate_limit: ${{ env.WAF_RATE_LIMIT }}
 
       - name: Upload Plan
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -175,7 +187,7 @@ jobs:
           path: terraform/environments/prod
 
       - name: Clean legacy empty URL owner keys before creating the GSI
-        run: bash ../../scripts/migrate-empty-url-user-ids.sh
+        run: bash ../../scripts/migration/migrate-empty-url-user-ids.sh
         env:
           AWS_REGION: ${{ env.AWS_REGION }}
           URLS_TABLE: url-shortener-prod-urls
@@ -255,27 +267,14 @@ jobs:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/GitHubActionsRole
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Upload frontend assets to S3
-        run: |
-          aws s3 sync frontend-build/ "s3://${S3_BUCKET_NAME}" \
-            --cache-control "public, max-age=31536000, immutable" \
-            --exclude "index.html" --exclude "*.json"
-          aws s3 sync frontend-build/ "s3://${S3_BUCKET_NAME}" \
-            --cache-control "public, max-age=0, must-revalidate" \
-            --exclude "*" --include "index.html" --include "*.json"
+      - name: Deploy frontend assets
+        run: ./scripts/aws/deploy-frontend.sh frontend-build
         env:
           S3_BUCKET_NAME: ${{ needs.terraform-apply-prod.outputs.s3_bucket_name }}
-
-      - name: Invalidate CloudFront Cache
-        run: |
-          aws cloudfront create-invalidation \
-            --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
-            --paths "/*"
-        env:
           CLOUDFRONT_DISTRIBUTION_ID: ${{ needs.terraform-apply-prod.outputs.cloudfront_distribution_id }}
 
-      - name: Smoke test deployed endpoints
-        run: ./scripts/smoke-test.sh
+      - name: Run post-deployment checks
+        run: ./scripts/validation/post-deploy-check.sh
         env:
           API_BASE_URL: ${{ needs.terraform-apply-prod.outputs.api_base_url }}
           FRONTEND_URL: ${{ needs.terraform-apply-prod.outputs.frontend_url }}
