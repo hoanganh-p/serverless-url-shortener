@@ -9,11 +9,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\UrlShortener.Application\UrlShortener.Application.csproj" />
-    <ProjectReference Include="..\UrlShortener.Infrastructure\UrlShortener.Infrastructure.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="10.3.1" />
@@ -21,6 +16,9 @@
     <PackageReference Include="Amazon.Lambda.AspNetCoreServer" Version="10.2.1" />
     <PackageReference Include="AWSSDK.SecretsManager" Version="4.0.2.1" />
     <PackageReference Include="Amazon.Lambda.Logging.AspNetCore" Version="5.1.0" />
+    <PackageReference Include="AWSSDK.DynamoDBv2" Version="4.0.5.1" />
+    <PackageReference Include="AWSSDK.Extensions.NETCore.Setup" Version="4.0.0" />
+    <PackageReference Include="BCrypt.Net-Next" Version="4.0.3" />
   </ItemGroup>
 
 </Project>

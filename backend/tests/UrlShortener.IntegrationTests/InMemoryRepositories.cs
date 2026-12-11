@@ -1,5 +1,7 @@
-using UrlShortener.Application.Abstractions.Persistence;
-using UrlShortener.Domain.Entities;
+using UrlShortener.Api.Features.UrlManagement.Infrastructure;
+using UrlShortener.Api.Features.Auth.Infrastructure;
+using UrlShortener.Api.Features.UrlManagement.Domain;
+using UrlShortener.Api.Features.Auth.Domain;
 
 namespace UrlShortener.IntegrationTests;
 
@@ -64,7 +66,7 @@ public sealed class InMemoryUrlRepository : IUrlRepository
                 return Task.FromResult<ShortUrl?>(null);
             }
 
-            url.TotalClicks++;
+            url.IncrementClicks();
             return Task.FromResult<ShortUrl?>(url);
         }
     }
@@ -88,6 +90,14 @@ public sealed class InMemoryUserRepository : IUserRepository
         lock (_sync)
         {
             return Task.FromResult(_usersById.Values.FirstOrDefault(user => user.Username == username));
+        }
+    }
+
+    public Task<User?> GetByEmailAsync(string email)
+    {
+        lock (_sync)
+        {
+            return Task.FromResult(_usersById.Values.FirstOrDefault(user => user.Email == email));
         }
     }
 

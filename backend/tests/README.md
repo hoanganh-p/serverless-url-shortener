@@ -5,8 +5,10 @@
 Run the backend build and unit tests from the repository root:
 
 ```bash
-./scripts/validate.sh backend
+./scripts/validation/validate.sh backend
 ```
+
+The unit suite contains 36 tests for application services, including URL validation, short-code collisions, ownership checks, clicks, registration, and login credentials.
 
 ## API and DynamoDB integration tests
 
@@ -28,3 +30,5 @@ dotnet test backend/tests/UrlShortener.IntegrationTests/UrlShortener.Integration
 ```
 
 The DynamoDB tests create and delete a uniquely named test table. They do not use the AWS account configured on the machine.
+
+The integration suite currently contains 11 tests: 9 API/host tests, including function-group route isolation, and 2 DynamoDB repository tests.

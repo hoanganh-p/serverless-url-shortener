@@ -1,6 +1,24 @@
-@UrlShortener.Api_HostAddress = http://localhost:5263
+@HostAddress = http://localhost:5000
 
-GET {{UrlShortener.Api_HostAddress}}/weatherforecast/
+GET {{HostAddress}}/health
 Accept: application/json
 
 ###
+
+POST {{HostAddress}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "demo-user",
+  "password": "demo-password",
+  "email": "demo@example.com"
+}
+
+###
+
+POST {{HostAddress}}/api/url/create
+Content-Type: application/json
+
+{
+  "originalUrl": "https://example.com"
+}

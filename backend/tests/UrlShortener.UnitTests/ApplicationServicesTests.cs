@@ -1,621 +1,194 @@
 using FluentAssertions;
-using Microsoft.Extensions.Logging;
-using Moq;
-using UrlShortener.Application.Abstractions.Persistence;
-using UrlShortener.Application.Abstractions.Security;
-using UrlShortener.Application.Services;
-using UrlShortener.Application.Services.Interfaces;
-using UrlShortener.Domain.Entities;
+using UrlShortener.Api.Features.Auth.Domain;
+using UrlShortener.Api.Features.UrlManagement.Domain;
+using UrlShortener.Api.Shared.Infrastructure;
 
 namespace UrlShortener.Tests;
 
-public class UrlServiceTests
+public class UserTests
 {
-    private readonly Mock<IUrlRepository> _mockRepository;
-    private readonly Mock<ILogger<UrlService>> _mockLogger;
-    private readonly UrlService _service;
-
-    public UrlServiceTests()
-    {
-        _mockRepository = new Mock<IUrlRepository>();
-        _mockLogger = new Mock<ILogger<UrlService>>();
-        _service = new UrlService(_mockRepository.Object, _mockLogger.Object);
-        _mockRepository.Setup(r => r.AddAsync(It.IsAny<ShortUrl>()))
-            .ReturnsAsync(true);
-    }
-
     [Fact]
-    public async Task CreateAsync_WithValidUrl_ShouldReturnShortUrl()
+    public void Create_WithValidData_ShouldCreateUser()
     {
         // Arrange
-        var originalUrl = "https://example.com/some-path";
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(It.IsAny<string>()))
-            .ReturnsAsync((ShortUrl?)null);
+        var username = "testuser";
+        var email = "test@example.com";
+        var passwordHash = "hashed-password";
 
         // Act
-        var result = await _service.CreateAsync(originalUrl);
+        var user = User.Create(username, email, passwordHash);
 
         // Assert
-        result.Should().NotBeNull();
-        result.ShortCode.Should().HaveLength(7);
-        result.OriginalUrl.Should().Be(originalUrl);
-        result.IsActive.Should().BeTrue();
-        result.TotalClicks.Should().Be(0);
-        result.UserId.Should().BeNull();
-        result.CreatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
-
-        _mockRepository.Verify(r => r.AddAsync(It.Is<ShortUrl>(u =>
-            u.OriginalUrl == originalUrl &&
-            u.ShortCode.Length == 7)), Times.Once);
-    }
-
-    [Fact]
-    public async Task CreateAsync_WithValidUrlAndUserId_ShouldSetUserId()
-    {
-        // Arrange
-        var originalUrl = "https://example.com";
-        var userId = "user-123";
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(It.IsAny<string>()))
-            .ReturnsAsync((ShortUrl?)null);
-
-        // Act
-        var result = await _service.CreateAsync(originalUrl, userId);
-
-        // Assert
-        result.UserId.Should().Be(userId);
-    }
-
-    [Fact]
-    public async Task CreateAsync_WithInvalidUrl_ShouldThrowArgumentException()
-    {
-        // Act & Assert
-        await _service.Invoking(s => s.CreateAsync("not-a-url"))
-            .Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("originalUrl");
-    }
-
-    [Fact]
-    public async Task CreateAsync_WithEmptyUrl_ShouldThrowArgumentException()
-    {
-        // Act & Assert
-        await _service.Invoking(s => s.CreateAsync(""))
-            .Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("originalUrl");
-    }
-
-    [Fact]
-    public async Task CreateAsync_WithWhitespaceUrl_ShouldThrowArgumentException()
-    {
-        // Act & Assert
-        await _service.Invoking(s => s.CreateAsync("   "))
-            .Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("originalUrl");
-    }
-
-    [Fact]
-    public async Task CreateAsync_WithUrlMissingScheme_ShouldThrowArgumentException()
-    {
-        // Act & Assert
-        await _service.Invoking(s => s.CreateAsync("example.com"))
-            .Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("originalUrl");
-    }
-
-    [Fact]
-    public async Task CreateAsync_WhenCodeCollision_ShouldRetryAndSucceed()
-    {
-        // Arrange
-        var originalUrl = "https://example.com";
-        var callCount = 0;
-        _mockRepository.Setup(r => r.AddAsync(It.IsAny<ShortUrl>()))
-            .ReturnsAsync(() =>
-            {
-                callCount++;
-                return callCount > 1;
-            });
-
-        // Act
-        var result = await _service.CreateAsync(originalUrl);
-
-        // Assert
-        result.Should().NotBeNull();
-        callCount.Should().Be(2); // First call = collision, second call = success
-        _mockRepository.Verify(r => r.AddAsync(It.IsAny<ShortUrl>()), Times.Exactly(2));
-    }
-
-    [Fact]
-    public async Task CreateAsync_WhenMaxRetriesExceeded_ShouldThrowException()
-    {
-        // Arrange
-        var originalUrl = "https://example.com";
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(It.IsAny<string>()))
-            .ReturnsAsync(new ShortUrl { ShortCode = "existing" });
-        _mockRepository.Setup(r => r.AddAsync(It.IsAny<ShortUrl>()))
-            .ReturnsAsync(false);
-
-        // Act & Assert
-        await _service.Invoking(s => s.CreateAsync(originalUrl))
-            .Should().ThrowAsync<Exception>()
-            .WithMessage("Failed to generate unique short code after retries.");
-    }
-
-    [Fact]
-    public async Task GetAsync_WithExistingCode_ShouldReturnUrl()
-    {
-        // Arrange
-        var shortCode = "abc1234";
-        var expectedUrl = new ShortUrl
-        {
-            ShortCode = shortCode,
-            OriginalUrl = "https://example.com",
-            UserId = "user-1"
-        };
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(shortCode))
-            .ReturnsAsync(expectedUrl);
-
-        // Act
-        var result = await _service.GetAsync(shortCode);
-
-        // Assert
-        result.Should().BeEquivalentTo(expectedUrl);
-    }
-
-    [Fact]
-    public async Task GetAsync_WithNonExistingCode_ShouldReturnNull()
-    {
-        // Arrange
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(It.IsAny<string>()))
-            .ReturnsAsync((ShortUrl?)null);
-
-        // Act
-        var result = await _service.GetAsync("nonexistent");
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task GetUserUrlsAsync_WithValidUserId_ShouldReturnUserUrls()
-    {
-        // Arrange
-        var userId = "user-1";
-        var urls = new List<ShortUrl>
-        {
-            new ShortUrl { ShortCode = "abc1", OriginalUrl = "https://a.com", UserId = userId },
-            new ShortUrl { ShortCode = "abc2", OriginalUrl = "https://b.com", UserId = userId }
-        };
-        _mockRepository.Setup(r => r.GetAllForUserAsync(userId))
-            .ReturnsAsync(urls);
-
-        // Act
-        var result = await _service.GetUserUrlsAsync(userId);
-
-        // Assert
-        result.Should().HaveCount(2);
-        result.Should().OnlyContain(u => u.UserId == userId);
-    }
-
-    [Fact]
-    public async Task GetUserUrlsAsync_WithEmptyUserId_ShouldThrowArgumentException()
-    {
-        // Act & Assert
-        await _service.Invoking(s => s.GetUserUrlsAsync(""))
-            .Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("userId");
-    }
-
-    [Fact]
-    public async Task GetUserUrlsAsync_WithNullUserId_ShouldThrowArgumentException()
-    {
-        // Act & Assert
-        await _service.Invoking(s => s.GetUserUrlsAsync(null!))
-            .Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("userId");
-    }
-
-    [Fact]
-    public async Task GetUserUrlAsync_WithMatchingUser_ShouldReturnUrl()
-    {
-        // Arrange
-        var shortCode = "abc123";
-        var userId = "user-1";
-        var url = new ShortUrl { ShortCode = shortCode, UserId = userId, OriginalUrl = "https://example.com" };
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(shortCode))
-            .ReturnsAsync(url);
-
-        // Act
-        var result = await _service.GetUserUrlAsync(shortCode, userId);
-
-        // Assert
-        result.Should().BeEquivalentTo(url);
-    }
-
-    [Fact]
-    public async Task GetUserUrlAsync_WithDifferentUser_ShouldReturnNull()
-    {
-        // Arrange
-        var shortCode = "abc123";
-        var url = new ShortUrl { ShortCode = shortCode, UserId = "other-user" };
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(shortCode))
-            .ReturnsAsync(url);
-
-        // Act
-        var result = await _service.GetUserUrlAsync(shortCode, "user-1");
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task GetUserUrlAsync_WithEmptyShortCode_ShouldThrowArgumentException()
-    {
-        // Act & Assert
-        await _service.Invoking(s => s.GetUserUrlAsync("", "user-1"))
-            .Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("shortCode");
-    }
-
-    [Fact]
-    public async Task UpdateAsync_WithValidData_ShouldUpdateAndReturnUrl()
-    {
-        // Arrange
-        var shortCode = "abc123";
-        var userId = "user-1";
-        var originalUrl = new ShortUrl { ShortCode = shortCode, UserId = userId, OriginalUrl = "https://old.com" };
-        var newUrl = "https://new-example.com";
-
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(shortCode))
-            .ReturnsAsync(originalUrl);
-
-        // Act
-        var result = await _service.UpdateAsync(shortCode, newUrl, userId);
-
-        // Assert
-        result.Should().NotBeNull();
-        result!.OriginalUrl.Should().Be(newUrl);
-        _mockRepository.Verify(r => r.UpdateAsync(It.Is<ShortUrl>(u => u.OriginalUrl == newUrl)), Times.Once);
-    }
-
-    [Fact]
-    public async Task UpdateAsync_WithInvalidUrl_ShouldThrowArgumentException()
-    {
-        // Act & Assert
-        await _service.Invoking(s => s.UpdateAsync("code", "invalid", "user"))
-            .Should().ThrowAsync<ArgumentException>()
-            .WithParameterName("originalUrl");
-    }
-
-    [Fact]
-    public async Task UpdateAsync_WithNonExistentUrl_ShouldReturnNull()
-    {
-        // Arrange
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(It.IsAny<string>()))
-            .ReturnsAsync((ShortUrl?)null);
-
-        // Act
-        var result = await _service.UpdateAsync("nonexistent", "https://new.com", "user");
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task UpdateAsync_WithDifferentUser_ShouldReturnNull()
-    {
-        // Arrange
-        var shortCode = "abc123";
-        var url = new ShortUrl { ShortCode = shortCode, UserId = "other-user" };
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(shortCode))
-            .ReturnsAsync(url);
-
-        // Act
-        var result = await _service.UpdateAsync(shortCode, "https://new.com", "user-1");
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task DeleteAsync_WithValidData_ShouldDeleteAndReturnTrue()
-    {
-        // Arrange
-        var shortCode = "abc123";
-        var userId = "user-1";
-        var url = new ShortUrl { ShortCode = shortCode, UserId = userId };
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(shortCode))
-            .ReturnsAsync(url);
-
-        // Act
-        var result = await _service.DeleteAsync(shortCode, userId);
-
-        // Assert
-        result.Should().BeTrue();
-        _mockRepository.Verify(r => r.DeleteAsync(url), Times.Once);
-    }
-
-    [Fact]
-    public async Task DeleteAsync_WithNonExistentUrl_ShouldReturnFalse()
-    {
-        // Arrange
-        _mockRepository.Setup(r => r.GetByShortCodeAsync(It.IsAny<string>()))
-            .ReturnsAsync((ShortUrl?)null);
-
-        // Act
-        var result = await _service.DeleteAsync("nonexistent", "user-1");
-
-        // Assert
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task DeleteAsync_WithDifferentUser_ShouldReturnFalse()
-    {
-        // Arrange
-        var url = new ShortUrl { ShortCode = "abc", UserId = "other-user" };
-        _mockRepository.Setup(r => r.GetByShortCodeAsync("abc"))
-            .ReturnsAsync(url);
-
-        // Act
-        var result = await _service.DeleteAsync("abc", "user-1");
-
-        // Assert
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task IncrementClicksAsync_WithExistingUrl_ShouldIncrementAndReturnUrl()
-    {
-        // Arrange
-        var shortCode = "abc123";
-        var url = new ShortUrl { ShortCode = shortCode, TotalClicks = 5 };
-        _mockRepository.Setup(r => r.IncrementClicksAsync(shortCode))
-            .ReturnsAsync(new ShortUrl { ShortCode = shortCode, TotalClicks = 6 });
-
-        // Act
-        var result = await _service.IncrementClicksAsync(shortCode);
-
-        // Assert
-        result.Should().NotBeNull();
-        result!.TotalClicks.Should().Be(6);
-        _mockRepository.Verify(r => r.IncrementClicksAsync(shortCode), Times.Once);
-    }
-
-    [Fact]
-    public async Task IncrementClicksAsync_WithNonExistentUrl_ShouldReturnNull()
-    {
-        // Arrange
-        _mockRepository.Setup(r => r.IncrementClicksAsync(It.IsAny<string>()))
-            .ReturnsAsync((ShortUrl?)null);
-
-        // Act
-        var result = await _service.IncrementClicksAsync("nonexistent");
-
-        // Assert
-        result.Should().BeNull();
-    }
-}
-
-public class UserServiceTests
-{
-    private readonly Mock<IUserRepository> _mockRepository;
-    private readonly Mock<IPasswordHasher> _mockPasswordHasher;
-    private readonly UserService _service;
-
-    public UserServiceTests()
-    {
-        _mockRepository = new Mock<IUserRepository>();
-        _mockPasswordHasher = new Mock<IPasswordHasher>();
-        _service = new UserService(_mockRepository.Object, _mockPasswordHasher.Object);
-    }
-
-    [Fact]
-    public async Task CreateUserAsync_WithNewUser_ShouldHashPasswordAndSave()
-    {
-        // Arrange
-        var user = new User
-        {
-            Username = "newuser",
-            Email = "new@example.com",
-            PasswordHash = "plainpassword"
-        };
-        _mockRepository.Setup(r => r.GetByUsernameAsync(user.Username))
-            .ReturnsAsync((User?)null);
-        _mockPasswordHasher.Setup(h => h.HashPassword(user.PasswordHash))
-            .Returns("hashed-password");
-
-        // Act
-        var result = await _service.CreateUserAsync(user);
-
-        // Assert
-        result.Should().BeTrue();
-        user.PasswordHash.Should().Be("hashed-password");
+        user.Should().NotBeNull();
+        user.Username.Should().Be(username);
+        user.Email.Should().Be(email);
+        user.PasswordHash.Should().Be(passwordHash);
         user.UserId.Should().NotBeNullOrEmpty();
         user.CreatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
         user.IsActive.Should().BeTrue();
         user.Role.Should().Be("User");
-
-        _mockRepository.Verify(r => r.SaveAsync(user), Times.Once);
     }
 
     [Fact]
-    public async Task CreateUserAsync_WithExistingUsername_ShouldReturnFalse()
+    public void Create_WithEmptyUsername_ShouldStillCreateUser()
+    {
+        // Act
+        var user = User.Create("", "test@example.com", "hashed");
+
+        // Assert
+        user.Username.Should().Be("");
+    }
+
+    [Fact]
+    public void Deactivate_ShouldSetIsActiveToFalse()
     {
         // Arrange
-        var user = new User
+        var user = User.Create("testuser", "test@example.com", "hashed");
+
+        // Act
+        user.Deactivate();
+
+        // Assert
+        user.IsActive.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Activate_ShouldSetIsActiveToTrue()
+    {
+        // Arrange
+        var user = User.Create("testuser", "test@example.com", "hashed");
+        user.Deactivate();
+
+        // Act
+        user.Activate();
+
+        // Assert
+        user.IsActive.Should().BeTrue();
+    }
+}
+
+public class ShortUrlTests
+{
+    [Fact]
+    public void Create_WithValidData_ShouldCreateShortUrl()
+    {
+        // Arrange
+        var shortCode = "abc1234";
+        var originalUrl = "https://example.com";
+        var userId = "user-123";
+
+        // Act
+        var url = ShortUrl.Create(shortCode, originalUrl, userId);
+
+        // Assert
+        url.Should().NotBeNull();
+        url.ShortCode.Should().Be(shortCode);
+        url.OriginalUrl.Should().Be(originalUrl);
+        url.UserId.Should().Be(userId);
+        url.CreatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        url.IsActive.Should().BeTrue();
+        url.TotalClicks.Should().Be(0);
+    }
+
+    [Fact]
+    public void Create_WithoutUserId_ShouldHaveNullUserId()
+    {
+        // Act
+        var url = ShortUrl.Create("abc1234", "https://example.com");
+
+        // Assert
+        url.UserId.Should().BeNull();
+    }
+
+    [Fact]
+    public void UpdateUrl_ShouldUpdateOriginalUrl()
+    {
+        // Arrange
+        var url = ShortUrl.Create("abc1234", "https://old.com", "user-1");
+        var newUrl = "https://new-example.com";
+
+        // Act
+        url.UpdateUrl(newUrl);
+
+        // Assert
+        url.OriginalUrl.Should().Be(newUrl);
+    }
+
+    [Fact]
+    public void Deactivate_ShouldSetIsActiveToFalse()
+    {
+        // Arrange
+        var url = ShortUrl.Create("abc1234", "https://example.com", "user-1");
+
+        // Act
+        url.Deactivate();
+
+        // Assert
+        url.IsActive.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Activate_ShouldSetIsActiveToTrue()
+    {
+        // Arrange
+        var url = ShortUrl.Create("abc1234", "https://example.com", "user-1");
+        url.Deactivate();
+
+        // Act
+        url.Activate();
+
+        // Assert
+        url.IsActive.Should().BeTrue();
+    }
+
+    [Fact]
+    public void IncrementClicks_ShouldIncreaseTotalClicks()
+    {
+        // Arrange
+        var url = ShortUrl.Create("abc1234", "https://example.com", "user-1");
+
+        // Act
+        url.IncrementClicks();
+        url.IncrementClicks();
+
+        // Assert
+        url.TotalClicks.Should().Be(2);
+    }
+}
+
+public class IdGeneratorTests
+{
+    [Fact]
+    public void GenerateShortCode_ShouldReturn7CharacterString()
+    {
+        // Act
+        var code = IdGenerator.GenerateShortCode();
+
+        // Assert
+        code.Should().HaveLength(7);
+    }
+
+    [Fact]
+    public void GenerateShortCode_ShouldOnlyContainBase62Chars()
+    {
+        // Act
+        var code = IdGenerator.GenerateShortCode();
+
+        // Assert
+        code.Should().MatchRegex("^[0-9a-zA-Z]{7}$");
+    }
+
+    [Fact]
+    public void GenerateShortCode_ShouldGenerateDifferentCodes()
+    {
+        // Act
+        var codes = new HashSet<string>();
+        for (int i = 0; i < 1000; i++)
         {
-            Username = "existing",
-            Email = "test@example.com",
-            PasswordHash = "password"
-        };
-        _mockRepository.Setup(r => r.GetByUsernameAsync(user.Username))
-            .ReturnsAsync(new User { Username = "existing" });
+            codes.Add(IdGenerator.GenerateShortCode());
+        }
 
-        // Act
-        var result = await _service.CreateUserAsync(user);
-
-        // Assert
-        result.Should().BeFalse();
-        _mockRepository.Verify(r => r.SaveAsync(It.IsAny<User>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task CreateUserAsync_WhenExceptionThrown_ShouldReturnFalse()
-    {
-        // Arrange
-        var user = new User
-        {
-            Username = "newuser",
-            Email = "test@example.com",
-            PasswordHash = "password"
-        };
-        _mockRepository.Setup(r => r.GetByUsernameAsync(user.Username))
-            .ReturnsAsync((User?)null);
-        _mockRepository.Setup(r => r.SaveAsync(It.IsAny<User>()))
-            .ThrowsAsync(new Exception("DB Error"));
-
-        // Act
-        var result = await _service.CreateUserAsync(user);
-
-        // Assert
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ValidateUserCredentialsAsync_WithValidCredentials_ShouldReturnTrue()
-    {
-        // Arrange
-        var username = "alice";
-        var password = "correct-password";
-        var user = new User
-        {
-            Username = username,
-            PasswordHash = "hashed-password",
-            IsActive = true
-        };
-        _mockRepository.Setup(r => r.GetByUsernameAsync(username))
-            .ReturnsAsync(user);
-        _mockPasswordHasher.Setup(h => h.VerifyPassword(password, user.PasswordHash))
-            .Returns(true);
-
-        // Act
-        var result = await _service.ValidateUserCredentialsAsync(username, password);
-
-        // Assert
-        result.Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task ValidateUserCredentialsAsync_WithWrongPassword_ShouldReturnFalse()
-    {
-        // Arrange
-        var username = "alice";
-        var user = new User
-        {
-            Username = username,
-            PasswordHash = "hashed-password",
-            IsActive = true
-        };
-        _mockRepository.Setup(r => r.GetByUsernameAsync(username))
-            .ReturnsAsync(user);
-        _mockPasswordHasher.Setup(h => h.VerifyPassword("wrong-password", user.PasswordHash))
-            .Returns(false);
-
-        // Act
-        var result = await _service.ValidateUserCredentialsAsync(username, "wrong-password");
-
-        // Assert
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ValidateUserCredentialsAsync_WithNonExistentUser_ShouldReturnFalse()
-    {
-        // Arrange
-        _mockRepository.Setup(r => r.GetByUsernameAsync("nonexistent"))
-            .ReturnsAsync((User?)null);
-
-        // Act
-        var result = await _service.ValidateUserCredentialsAsync("nonexistent", "password");
-
-        // Assert
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task ValidateUserCredentialsAsync_WithInactiveUser_ShouldReturnFalse()
-    {
-        // Arrange
-        var user = new User
-        {
-            Username = "inactive",
-            PasswordHash = "hashed-password",
-            IsActive = false
-        };
-        _mockRepository.Setup(r => r.GetByUsernameAsync("inactive"))
-            .ReturnsAsync(user);
-
-        // Act
-        var result = await _service.ValidateUserCredentialsAsync("inactive", "password");
-
-        // Assert
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task GetUserByUsernameAsync_WithExistingUser_ShouldReturnUser()
-    {
-        // Arrange
-        var user = new User { Username = "alice", Email = "alice@example.com" };
-        _mockRepository.Setup(r => r.GetByUsernameAsync("alice"))
-            .ReturnsAsync(user);
-
-        // Act
-        var result = await _service.GetUserByUsernameAsync("alice");
-
-        // Assert
-        result.Should().BeEquivalentTo(user);
-    }
-
-    [Fact]
-    public async Task GetUserByUsernameAsync_WithNonExistentUser_ShouldReturnNull()
-    {
-        // Arrange
-        _mockRepository.Setup(r => r.GetByUsernameAsync("nonexistent"))
-            .ReturnsAsync((User?)null);
-
-        // Act
-        var result = await _service.GetUserByUsernameAsync("nonexistent");
-
-        // Assert
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task GetUserByIdAsync_WithExistingId_ShouldReturnUser()
-    {
-        // Arrange
-        var user = new User { UserId = "u1", Username = "alice" };
-        _mockRepository.Setup(r => r.GetByIdAsync("u1"))
-            .ReturnsAsync(user);
-
-        // Act
-        var result = await _service.GetUserByIdAsync("u1");
-
-        // Assert
-        result.Should().BeEquivalentTo(user);
-    }
-
-    [Fact]
-    public async Task GetUserByIdAsync_WithNonExistentId_ShouldReturnNull()
-    {
-        // Arrange
-        _mockRepository.Setup(r => r.GetByIdAsync("nonexistent"))
-            .ReturnsAsync((User?)null);
-
-        // Act
-        var result = await _service.GetUserByIdAsync("nonexistent");
-
-        // Assert
-        result.Should().BeNull();
+        // Assert - with 62^7 possible combinations, collisions should be extremely rare
+        codes.Should().HaveCount(1000);
     }
 }

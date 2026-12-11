@@ -3,16 +3,17 @@ using Amazon.DynamoDBv2.DataModel;
 using Amazon.DynamoDBv2.Model;
 using Amazon.Runtime;
 using FluentAssertions;
-using UrlShortener.Domain.Entities;
-using UrlShortener.Infrastructure.Persistence;
-using UrlShortener.Infrastructure.Persistence.Models;
+using UrlShortener.Api.Features.UrlManagement.Domain;
+using UrlShortener.Api.Features.UrlManagement.Infrastructure;
+using UrlShortener.Api.Features.Auth.Domain;
+using UrlShortener.Api.Features.Auth.Infrastructure;
 
 namespace UrlShortener.IntegrationTests;
 
 public sealed class LocalStackDynamoDbFixture : IAsyncLifetime
 {
     private readonly IAmazonDynamoDB _client;
-    private readonly DynamoDBContext _context;
+    private readonly IDynamoDBContext _context;
 
     public string TableName { get; } = $"url-shortener-test-{Guid.NewGuid():N}";
     public string UsersTableName { get; } = $"url-shortener-users-test-{Guid.NewGuid():N}";
@@ -29,14 +30,12 @@ public sealed class LocalStackDynamoDbFixture : IAsyncLifetime
                 ServiceURL = endpoint,
                 AuthenticationRegion = "us-east-1"
             });
-        _context = new DynamoDBContextBuilder()
-            .WithDynamoDBClient(() => _client)
-            .ConfigureContext(config =>
-            {
-                config.Conversion = DynamoDBEntryConversion.V2;
-                config.ConsistentRead = true;
-            })
-            .Build();
+        var config = new DynamoDBContextConfig
+        {
+            Conversion = DynamoDBEntryConversion.V2,
+            ConsistentRead = true
+        };
+        _context = new DynamoDBContext(_client, config);
     }
 
     public async Task InitializeAsync()
@@ -111,16 +110,16 @@ public sealed class LocalStackDynamoDbFixture : IAsyncLifetime
         throw new TimeoutException($"DynamoDB index {indexName} on table {tableName} did not become active.");
     }
 
-    public DynamoDbUrlRepository CreateRepository()
+    public IUrlRepository CreateRepository()
     {
-        ShortUrlItem.TableName = TableName;
+        DynamoDbUrlRepository.SetTableName(TableName);
         return new DynamoDbUrlRepository(_context, _client);
     }
 
-    public DynamoDbUserRepository CreateUserRepository()
+    public IUserRepository CreateUserRepository()
     {
-        UserItem.TableName = UsersTableName;
-        return new DynamoDbUserRepository(_context);
+        DynamoDbUserRepository.SetTableName(UsersTableName);
+        return new DynamoDbUserRepository(_context, _client);
     }
 
     public async Task DisposeAsync()
@@ -153,14 +152,7 @@ public sealed class DynamoDbUrlRepositoryTests : IClassFixture<LocalStackDynamoD
     public async Task AddAsync_PersistsUrlAndRejectsDuplicateShortCode()
     {
         var repository = _fixture.CreateRepository();
-        var url = new ShortUrl
-        {
-            ShortCode = Guid.NewGuid().ToString("N")[..7],
-            OriginalUrl = "https://example.com",
-            UserId = "test-user",
-            CreatedAt = DateTime.UtcNow,
-            IsActive = true
-        };
+        var url = ShortUrl.Create(Guid.NewGuid().ToString("N")[..7], "https://example.com", "test-user");
 
         (await repository.AddAsync(url)).Should().BeTrue();
         (await repository.AddAsync(url)).Should().BeFalse();
@@ -176,13 +168,7 @@ public sealed class DynamoDbUrlRepositoryTests : IClassFixture<LocalStackDynamoD
     public async Task IncrementClicksAsync_IncrementsAtomicallyAndReturnsNullForMissingCode()
     {
         var repository = _fixture.CreateRepository();
-        var url = new ShortUrl
-        {
-            ShortCode = Guid.NewGuid().ToString("N")[..7],
-            OriginalUrl = "https://example.com",
-            CreatedAt = DateTime.UtcNow,
-            IsActive = true
-        };
+        var url = ShortUrl.Create(Guid.NewGuid().ToString("N")[..7], "https://example.com");
         await repository.AddAsync(url);
 
         var firstIncrement = await repository.IncrementClicksAsync(url.ShortCode);
@@ -199,27 +185,11 @@ public sealed class DynamoDbUrlRepositoryTests : IClassFixture<LocalStackDynamoD
     {
         var repository = _fixture.CreateRepository();
         var userId = Guid.NewGuid().ToString("N");
-        var older = new ShortUrl
-        {
-            ShortCode = Guid.NewGuid().ToString("N")[..7],
-            OriginalUrl = "https://older.example.com",
-            UserId = userId,
-            CreatedAt = DateTime.UtcNow.AddMinutes(-2)
-        };
-        var newer = new ShortUrl
-        {
-            ShortCode = Guid.NewGuid().ToString("N")[..7],
-            OriginalUrl = "https://newer.example.com",
-            UserId = userId,
-            CreatedAt = DateTime.UtcNow
-        };
-        var anotherUsersUrl = new ShortUrl
-        {
-            ShortCode = Guid.NewGuid().ToString("N")[..7],
-            OriginalUrl = "https://other.example.com",
-            UserId = "another-user",
-            CreatedAt = DateTime.UtcNow
-        };
+        var older = ShortUrl.Create(Guid.NewGuid().ToString("N")[..7], "https://older.example.com", userId);
+        typeof(ShortUrl).GetProperty("CreatedAt")!.SetValue(older, DateTime.UtcNow.AddMinutes(-2));
+
+        var newer = ShortUrl.Create(Guid.NewGuid().ToString("N")[..7], "https://newer.example.com", userId);
+        var anotherUsersUrl = ShortUrl.Create(Guid.NewGuid().ToString("N")[..7], "https://other.example.com", "another-user");
 
         await repository.AddAsync(older);
         await repository.AddAsync(newer);
@@ -244,13 +214,7 @@ public sealed class DynamoDbUserRepositoryTests : IClassFixture<LocalStackDynamo
     public async Task GetByUsernameAsync_QueriesUsernameIndex()
     {
         var repository = _fixture.CreateUserRepository();
-        var user = new User
-        {
-            UserId = Guid.NewGuid().ToString("N"),
-            Username = $"user-{Guid.NewGuid():N}",
-            PasswordHash = "hash",
-            Email = "user@example.com"
-        };
+        var user = User.Create($"user-{Guid.NewGuid():N}", "user@example.com", "hash");
 
         await repository.SaveAsync(user);
 

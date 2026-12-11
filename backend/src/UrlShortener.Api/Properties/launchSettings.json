@@ -9,7 +9,7 @@
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
         "AWS_PROFILE": "hoanganh",
-        "AWS_REGION": "ap-southeast-1"
+        "AWS_REGION": "us-east-1"
       }
     },
     "https": {
@@ -20,7 +20,7 @@
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development",
         "AWS_PROFILE": "hoanganh",
-        "AWS_REGION": "ap-southeast-1"
+        "AWS_REGION": "us-east-1"
       }
     },
     "Mock Lambda Test Tool": {
